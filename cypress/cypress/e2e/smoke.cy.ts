@@ -2,6 +2,29 @@ describe('Smoke tests', {
   defaultCommandTimeout: 10000
 }, () => {
   beforeEach(() => {
+    cy.clock(new Date(2026, 0, 15).getTime(), ['Date'])
+    cy.intercept('/api/**', req => {
+      throw new Error(`Unexpected API request: ${req.method} ${req.url}`)
+    })
+    cy.intercept('GET', '/api/configuration', {
+      config: {'intervals.api-key': 'test-api-key', 'intervals.athlete-id': 'test-athlete'}
+    })
+    cy.intercept('GET', '/api/configuration/TRAINING_PEAKS', {
+      infoMap: {isValid: true, isAthlete: true, isPremium: true}
+    })
+    cy.intercept('GET', '/api/configuration/platform', {
+      INTERVALS: {infoMap: {isValid: true}},
+      TRAINING_PEAKS: {infoMap: {isValid: true, isAthlete: true, isPremium: true}},
+      TRAINER_ROAD: {infoMap: {isValid: false}}
+    })
+    cy.intercept('GET', '/api/workout/copy-calendar-to-calendar/schedule', [])
+    cy.intercept({method: 'GET', pathname: '/api/library-container'}, [{
+      name: 'Test Cycling Plan', isPlan: true, workoutsAmount: 1
+    }])
+    cy.intercept('GET', '/actuator/info', {build: {version: '0.0.0'}})
+    cy.intercept('GET', 'https://api.github.com/repos/freekode/tp2intervals/releases/latest', {
+      tag_name: 'v0.0.0', html_url: 'https://github.com/freekode/tp2intervals'
+    })
     cy.visit('/')
   })
 
@@ -19,6 +42,8 @@ describe('Smoke tests', {
       cy.get('button#training-peaks').click()
       cy.get('app-training-peaks mat-expansion-panel:nth-child(1)').click()
 
+      cy.get(mainComponent).find('mat-select[formControlName="horizon"]').click()
+      cy.contains('mat-option', 'Custom range').click()
       selectCalendarDate(mainComponent, '11', '17')
 
       cy.get(mainComponent).find('#btn-confirm').should('exist')
@@ -26,7 +51,7 @@ describe('Smoke tests', {
 
     it('copy plan visible', () => {
       let mainComponent = 'tp-copy-library-container'
-      let planName = 'Welcome Plan for Cyclists'
+      let planName = 'Test Cycling Plan'
 
       cy.get('button#training-peaks').click()
       cy.get('app-training-peaks mat-expansion-panel:nth-child(2)').click()
