@@ -25,12 +25,12 @@ jobs:
 
   jar:
     uses: ./.github/workflows/workflow-jar.yml
-    secrets: inherit
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar
 
   docker-image-new:
+    if: ${{ false }}
     needs:
       - jar
     permissions:
@@ -38,7 +38,6 @@ jobs:
       packages: write
       id-token: write
     uses: ./.github/workflows/workflow-docker-image-new.yml
-    secrets: inherit
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar

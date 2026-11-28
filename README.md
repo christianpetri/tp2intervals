@@ -220,7 +220,8 @@ java -Dserver.port=9090 -jar tp2intervals.jar
 ```
 
 ### Docker
-Docker image also built for every release
+Docker image publication is currently paused; existing images may still be available.
+Maintainers can use the [Docker CI handoff](doc/docker-ci.md) to review and restore it.
 
 ```yaml
 services:

@@ -4,6 +4,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -11,12 +14,13 @@ concurrency:
 jobs:
   jar:
     uses: ./.github/workflows/workflow-jar.yml
-    secrets: inherit
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar
+      artifact-retention-days: 14
 
   docker-image:
+    if: ${{ false }}
     needs:
       - jar
     permissions:
@@ -33,9 +37,11 @@ jobs:
       matrix:
         environment:
           - os: ubuntu-latest
+          - os: windows-latest
 
     uses: ./.github/workflows/workflow-electron.yml
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar
       os: ${{ matrix.environment.os }}
+      artifact-retention-days: 14

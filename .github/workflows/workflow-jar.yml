@@ -9,6 +9,10 @@ on:
       jar-artifact-name:
         required: true
         type: string
+      artifact-retention-days:
+        required: false
+        type: number
+        default: 0
       dry-run:
         required: false
         type: boolean
@@ -19,15 +23,16 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           java-version: 21
           distribution: 'corretto'
           cache: 'gradle'
+          problem-matcher: true
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20.10.0
           cache: 'npm'
@@ -37,6 +42,9 @@ jobs:
         run: |
           npm ci --prefix ui
           npm run build --prefix ui
+
+      - name: Test UI
+        run: npm run test --prefix ui -- --watch=false --browsers=ChromeHeadless
 
       - name: Copy UI
         run: cp -r ui/dist/ui/browser boot/src/main/resources/static
@@ -51,12 +59,13 @@ jobs:
           npm ci --prefix cypress
           java -jar boot/build/libs/tp2intervals.jar & npm test --prefix cypress
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ inputs.jar-artifact-name }}
           path: boot/build/libs/${{ inputs.jar-name }}.jar
           if-no-files-found: error
           compression-level: 0
+          retention-days: ${{ inputs.artifact-retention-days }}
 
       - uses: ncipollo/release-action@v1
         if: ${{ inputs.dry-run == false }}
