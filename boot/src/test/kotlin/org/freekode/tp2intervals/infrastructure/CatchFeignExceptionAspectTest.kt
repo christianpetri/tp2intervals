@@ -20,8 +20,8 @@ class CatchFeignExceptionAspectTest {
 
         assertEquals(Platform.TRAINING_PEAKS, error.platform)
         assertEquals(
-            "HTTP 402: Free accounts have limits on syncing future workouts. " +
-                "Tomorrow may be available later; try again then or sync today. " +
+            "HTTP 402: Planning future workouts may require TrainingPeaks Premium. " +
+                "Try syncing today instead. " +
                 "Check your calendar before retrying, as some workouts may already have been synced.",
             error.message,
         )

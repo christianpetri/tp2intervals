@@ -38,7 +38,7 @@ export class WorkoutClient {
     return this.httpClient.get(`/api/workout/find`, {params: {platform, name}})
   }
 
-  scheduleCopyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection): Observable<any> {
+  scheduleCopyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, intervalMinutes: number): Observable<any> {
     return this.httpClient
       .post(`/api/workout/copy-calendar-to-calendar/schedule`, {
         startDate,
@@ -48,6 +48,7 @@ export class WorkoutClient {
         defaultStartTime,
         trainerRoadSyncMode,
         allowStaleRemoval,
+        intervalMinutes,
         mirrorByTrainerRoadId: trainerRoadSyncMode === 'MIRROR' && allowStaleRemoval,
         allowUnidentifiedSourceRemoval: trainerRoadSyncMode === 'MIRROR' && allowStaleRemoval,
         ...platformDirection

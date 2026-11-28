@@ -44,6 +44,16 @@ class IntervalsConfigurationRepository(
         return IntervalsConfiguration(config)
     }
 
+    @CatchFeignException(platform = Platform.INTERVALS)
+    fun testConnection(apiKey: String, athleteId: String): IntervalsConnectionTestResponse {
+        if (apiKey.isBlank() || athleteId.isBlank()) {
+            throw PlatformException(Platform.INTERVALS, "Enter an API key and athlete ID")
+        }
+        val athlete = validateAthlete(apiKey, athleteId)
+        val name = (athlete["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        return IntervalsConnectionTestResponse(name)
+    }
+
     private fun isValid(): Boolean {
         try {
             val currentConfig =
@@ -69,9 +79,14 @@ class IntervalsConfigurationRepository(
             throw PlatformException(platform(), "Access to the platform is not configured")
         }
 
-        intervalsAthleteApiClient.getAthlete(
-            intervalsConfig.athleteId,
-            Auth.getAuthorizationHeader(intervalsConfig.apiKey)
-        )
+        validateAthlete(intervalsConfig.apiKey, intervalsConfig.athleteId)
+    }
+
+    private fun validateAthlete(apiKey: String, athleteId: String): Map<String, Any> {
+        val athlete = intervalsAthleteApiClient.getAthlete(athleteId, Auth.getAuthorizationHeader(apiKey))
+        if (athlete.isNullOrEmpty()) {
+            throw PlatformException(Platform.INTERVALS, "Athlete not found or access denied")
+        }
+        return athlete
     }
 }

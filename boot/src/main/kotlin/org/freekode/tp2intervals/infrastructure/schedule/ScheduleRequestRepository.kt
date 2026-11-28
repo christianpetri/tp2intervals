@@ -14,4 +14,9 @@ interface ScheduleRequestRepository : CrudRepository<ScheduleRequestEntity, Int>
     @Transactional
     @Query("update ScheduleRequestEntity s set s.lastResultJson = :result where s.id = :id")
     fun updateLastResult(id: Int, result: String): Int
+
+    @Modifying
+    @Transactional
+    @Query("update ScheduleRequestEntity s set s.lastAttemptAt = :now where s.id = :id and (s.lastAttemptAt is null or s.lastAttemptAt <= :cutoff)")
+    fun claimDueAttempt(id: Int, now: Long, cutoff: Long): Int
 }

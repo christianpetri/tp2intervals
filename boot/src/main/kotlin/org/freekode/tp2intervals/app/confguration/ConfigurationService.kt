@@ -9,10 +9,13 @@ import org.freekode.tp2intervals.domain.config.PlatformInfo
 import org.freekode.tp2intervals.domain.config.PlatformInfoRepository
 import org.freekode.tp2intervals.domain.config.UpdateConfigurationRequest
 import org.freekode.tp2intervals.infrastructure.PlatformException
+import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configuration.IntervalsConfigurationRepository
+import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configuration.IntervalsConnectionTestResponse
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration.TrainerRoadConfigurationRepository
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration.TrainerRoadConnectionTestResponse
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.configuration.TrainingPeaksConfigurationRepository
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.configuration.TrainingPeaksConnectionTestResponse
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
 
@@ -23,11 +26,22 @@ class ConfigurationService(
     private val appConfigurationRepository: AppConfigurationRepository,
     private val debugModeService: DebugModeService,
 ) {
+    private val log = LoggerFactory.getLogger(javaClass)
     private val platformInfoRepositoryMap = platformInfoRepositories.associateBy { it.platform() }
 
     fun getConfiguration(key: String): String? = appConfigurationRepository.getConfiguration(key)
 
-    fun getConfigurations(): AppConfiguration = appConfigurationRepository.getConfigurations()
+    fun getConfigurations(): AppConfiguration = AppConfiguration(
+        appConfigurationRepository.getConfigurations().configMap +
+            (DebugModeService.DEVELOPER_DEBUG_MODE_KEY to debugModeService.isDeveloperDebugEnabled().toString())
+    )
+
+    fun testIntervalsConnection(apiKey: String, athleteId: String): IntervalsConnectionTestResponse {
+        val repository = platformConfigurationRepositories
+            .filterIsInstance<IntervalsConfigurationRepository>()
+            .single()
+        return repository.testConnection(apiKey, athleteId)
+    }
 
     fun testTrainerRoadConnection(authCookie: String): TrainerRoadConnectionTestResponse {
         val repository = platformConfigurationRepositories
@@ -45,7 +59,7 @@ class ConfigurationService(
 
     fun updateConfiguration(request: UpdateConfigurationRequest): List<String> {
         val errors = platformConfigurationRepositories.mapNotNull { updateConfiguration(request, it) }
-        handleDebugModeIfNecessary(request)
+        if (errors.isEmpty()) handleDebugModeIfNecessary(request)
         return errors
     }
 
@@ -70,7 +84,8 @@ class ConfigurationService(
         } catch (e: PlatformException) {
             "${e.platform.title}: ${e.message}"
         } catch (e: Exception) {
-            e.message
+            log.error("Configuration update failed in {} ({})", repository.javaClass.name, e.javaClass.name)
+            "Configuration update failed; check the application logs"
         }
     }
 }

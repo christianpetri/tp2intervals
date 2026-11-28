@@ -1,11 +1,14 @@
 package org.freekode.tp2intervals.app.workout.schedule
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.core.JsonProcessingException
 import org.freekode.tp2intervals.app.workout.WorkoutService
 import org.freekode.tp2intervals.app.workout.TrainerRoadSyncMode
 import org.freekode.tp2intervals.app.workout.SkippedSyncWorkout
+import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.infrastructure.schedule.ScheduleRequestEntity
 import org.freekode.tp2intervals.infrastructure.schedule.ScheduleRequestRepository
+import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
@@ -28,12 +31,34 @@ class WorkoutScheduledJob(
 ) {
     private val log = LoggerFactory.getLogger(this.javaClass)
 
+    @Synchronized
     fun addRequest(schedulable: Schedulable) {
-        if (schedulable is C2CTodayScheduledRequest) {
-            validateScheduledIdentityPermission(schedulable)
-            workoutService.validateCalendarRequest(schedulable.forToday())
+        val request = if (schedulable is C2CTodayScheduledRequest) {
+            val defaultInterval = if (setOf(schedulable.sourcePlatform, schedulable.targetPlatform) ==
+                setOf(Platform.INTERVALS, Platform.TRAINING_PEAKS)) 60 else 3
+            val normalized = schedulable.copy(intervalMinutes = schedulable.intervalMinutes ?: defaultInterval)
+            validateInterval(normalized)
+            validateScheduledIdentityPermission(normalized)
+            workoutService.validateCalendarRequest(normalized.forToday())
+            for (saved in scheduleRequestRepository.findAll()) {
+                val existing = try {
+                    saved.toSchedulable()
+                } catch (e: JsonProcessingException) {
+                    log.error("Cannot check scheduled request {} for overlapping workout types", saved.id, e)
+                    throw PlatformException(normalized.targetPlatform, "Cannot check existing scheduled jobs. Review the application logs before adding a job.")
+                }
+                val overlapping = normalized.types.intersect(existing.types.toSet())
+                if (existing.sourcePlatform == normalized.sourcePlatform &&
+                    existing.targetPlatform == normalized.targetPlatform && overlapping.isNotEmpty()) {
+                    throw PlatformException(normalized.targetPlatform,
+                        "A job for this direction already schedules these workout types: ${overlapping.joinToString()}. Delete or change the existing job first.")
+                }
+            }
+            normalized
+        } else {
+            schedulable
         }
-        val requestJson = objectMapper.writeValueAsString(schedulable)
+        val requestJson = objectMapper.writeValueAsString(request)
         if (scheduleRequestRepository.findByRequestJson(requestJson) != null) throw IllegalArgumentException("Request already exists")
         scheduleRequestRepository.save(ScheduleRequestEntity(requestJson))
     }
@@ -45,25 +70,48 @@ class WorkoutScheduledJob(
         scheduleRequestRepository.deleteById(id)
     }
 
-    @Scheduled(fixedRate = 3, timeUnit = TimeUnit.MINUTES)
+    @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.MINUTES)
     fun job() {
         val requests = getRequests()
         log.info("Starting processing scheduled requests. There are ${requests.size} requests")
 
         for (request in requests) {
+            val id = requireNotNull(request.id)
+            val scheduled = try {
+                request.toSchedulable().also { validateInterval(it) }
+            } catch (e: Exception) {
+                val now = System.currentTimeMillis()
+                try {
+                    if (scheduleRequestRepository.claimDueAttempt(id, now, now - TimeUnit.MINUTES.toMillis(3)) == 1) {
+                        log.error("Failed to read scheduled request {}", id, e)
+                        scheduleRequestRepository.updateLastResult(id, objectMapper.writeValueAsString(ScheduledSyncResult(LocalDateTime.now(), true)))
+                    }
+                } catch (saveError: Exception) {
+                    log.error("Failed to record invalid scheduled request {}", id, saveError)
+                }
+                continue
+            }
+            val now = System.currentTimeMillis()
+            val claimed = try {
+                scheduleRequestRepository.claimDueAttempt(id, now, now - TimeUnit.MINUTES.toMillis((scheduled.intervalMinutes ?: 3).toLong()))
+            } catch (e: Exception) {
+                log.error("Failed to claim scheduled request {}", id, e)
+                continue
+            }
+            if (claimed != 1) continue
+            val runAt = LocalDateTime.now()
             val result = try {
-                val scheduled = request.toSchedulable()
                 validateScheduledIdentityPermission(scheduled)
                 val response = workoutService.copyWorkoutsC2C(scheduled.forToday())
-                ScheduledSyncResult(LocalDateTime.now(), false, response.unidentifiedActivityDates, response.skippedWorkouts)
+                ScheduledSyncResult(runAt, false, response.unidentifiedActivityDates, response.skippedWorkouts)
             } catch (e: Exception) {
-                log.error("Failed to process scheduled request {}", request.id, e)
-                ScheduledSyncResult(LocalDateTime.now(), true)
+                log.error("Failed to process scheduled request {}", id, e)
+                ScheduledSyncResult(runAt, true)
             }
             try {
-                scheduleRequestRepository.updateLastResult(requireNotNull(request.id), objectMapper.writeValueAsString(result))
+                scheduleRequestRepository.updateLastResult(id, objectMapper.writeValueAsString(result))
             } catch (e: Exception) {
-                log.error("Failed to save scheduled request result {}", request.id, e)
+                log.error("Failed to save scheduled request result {}", id, e)
             }
         }
 
@@ -72,6 +120,10 @@ class WorkoutScheduledJob(
 
     private fun ScheduleRequestEntity.toSchedulable(): C2CTodayScheduledRequest {
         return objectMapper.readValue(requestJson, C2CTodayScheduledRequest::class.java)
+    }
+
+    private fun validateInterval(request: C2CTodayScheduledRequest) {
+        require(request.intervalMinutes == null || request.intervalMinutes in 3..1440) { "Sync interval must be between 3 and 1440 minutes" }
     }
 
     private fun validateScheduledIdentityPermission(request: C2CTodayScheduledRequest) {

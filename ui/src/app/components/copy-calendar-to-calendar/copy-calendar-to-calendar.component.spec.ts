@@ -8,9 +8,130 @@ import {ConfigurationClient} from 'infrastructure/client/configuration.client';
 import {WorkoutClient} from 'infrastructure/client/workout.client';
 import {NotificationService} from 'infrastructure/notification.service';
 import {Platform} from 'infrastructure/platform';
-import {CopyCalendarToCalendarComponent} from './copy-calendar-to-calendar.component';
+import {CopyCalendarToCalendarComponent, ScheduleConflictDialogComponent} from './copy-calendar-to-calendar.component';
 
 describe('Mirror confirmation', () => {
+  it('shows conflicting scheduled paths and a choice to cancel or continue', () => {
+    TestBed.configureTestingModule({imports: [ScheduleConflictDialogComponent, NoopAnimationsModule]});
+    const ref = TestBed.inject(MatDialog).open(ScheduleConflictDialogComponent, {
+      data: {
+        direction: Platform.DIRECTION_TP_INT,
+        conflicts: [{id: 1, message: 'TrainerRoad → Intervals.icu is already scheduled with TrainerRoad as its source.'}],
+      },
+    });
+    ref.componentRef!.changeDetectorRef.detectChanges();
+    const text = document.querySelector('mat-dialog-container')!.textContent!;
+    expect(text).toContain('Not recommended');
+    expect(text).toContain('TrainingPeaks → Intervals.icu');
+    expect(text).toContain('TrainerRoad → Intervals.icu');
+    expect(text).toContain('Cancel');
+    expect(text).toContain('Schedule anyway');
+    ref.close();
+  });
+
+  it('enables Intervals and TrainingPeaks mirror in both directions with future ranges', () => {
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    fixture.componentInstance.directions = [
+      {title: 'TrainingPeaks to Intervals', value: Platform.DIRECTION_TP_INT},
+      {title: 'Intervals to TrainingPeaks', value: Platform.DIRECTION_INT_TP},
+    ];
+    fixture.detectChanges();
+
+    const guidance = fixture.nativeElement.querySelector('.sync-path-table') as HTMLTableElement;
+    expect(guidance.rows.length).toBe(6);
+    expect(guidance.textContent).toContain('Supported chain');
+    expect(guidance.textContent).toContain('ID conflicts can prevent a sync');
+    expect(guidance.textContent).not.toContain('Intervals.icu workout steps are not transferred');
+    expect(fixture.nativeElement.textContent).toContain('does not guarantee that TrainerRoad runs first');
+    expect(fixture.componentInstance.isReconciliationSupported(Platform.DIRECTION_TP_INT)).toBeTrue();
+    expect(fixture.componentInstance.isReconciliationSupported(Platform.DIRECTION_INT_TP)).toBeTrue();
+    expect(fixture.componentInstance.scheduleIntervalPreset.value).toBe('60');
+    expect(fixture.nativeElement.textContent).toContain('Choose a date range to sync');
+    expect(fixture.nativeElement.textContent).toContain('Choose how to sync workouts in the selected direction.');
+    expect(fixture.nativeElement.textContent).not.toContain('TrainingPeaks Basic (free) accounts');
+    expect(fixture.nativeElement.querySelector('#structured-sync-warning').textContent).toContain('Supported workout steps can transfer in the selected direction');
+    expect(fixture.nativeElement.textContent).toContain('TrainingPeaks and Intervals.icu can sync in either direction.');
+    expect(fixture.nativeElement.textContent).toContain('Each sync runs only in the selected direction.');
+    fixture.componentInstance.formGroup.patchValue({direction: Platform.DIRECTION_INT_TP});
+    fixture.componentInstance.directionChanged();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#structured-sync-warning').textContent).toContain('device compatibility and execution are not guaranteed');
+    expect(fixture.nativeElement.textContent).toContain('TrainingPeaks Basic (free) accounts may not be able to plan future workouts, including tomorrow');
+    expect(fixture.nativeElement.textContent).toContain('Choose a date range to sync');
+    expect(fixture.nativeElement.textContent).toContain('Choose how to sync workouts in the selected direction.');
+    expect(fixture.componentInstance.scheduleIntervalPreset.value).toBe('60');
+    fixture.componentInstance.formGroup.patchValue({direction: Platform.DIRECTION_TR_INT});
+    fixture.componentInstance.directionChanged();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Choose how to sync workouts in the selected direction.');
+    expect(fixture.nativeElement.textContent).toContain('Sync is one way, from TrainerRoad to TrainingPeaks or Intervals.icu.');
+    expect(fixture.nativeElement.textContent).not.toContain('TrainingPeaks and Intervals.icu can sync in either direction.');
+    expect(fixture.componentInstance.scheduleIntervalPreset.value).toBe('3');
+    fixture.componentInstance.formGroup.patchValue({direction: Platform.DIRECTION_TR_TP});
+    fixture.componentInstance.directionChanged();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Choose how to sync workouts in the selected direction.');
+    fixture.componentInstance.formGroup.patchValue({direction: Platform.DIRECTION_TP_INT});
+    fixture.componentInstance.formGroup.patchValue({horizon: '7'});
+    fixture.componentInstance.applyHorizon();
+    expect(fixture.componentInstance.formGroup.value.horizon).toBe('7');
+    const expectedEnd = new Date(fixture.componentInstance.formGroup.value.startDate);
+    expectedEnd.setDate(expectedEnd.getDate() + 6);
+    expect(fixture.componentInstance.formGroup.value.endDate.toDateString()).toBe(expectedEnd.toDateString());
+    fixture.destroy();
+  });
+
+  it('previews custom past and future ranges in supported directions', () => {
+    const workoutClient = {
+      getScheduleRequests: () => of([]),
+      previewCalendarToCalendar: jasmine.createSpy().and.returnValue(of({})),
+    };
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: WorkoutClient, useValue: workoutClient},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: {open: () => ({afterClosed: () => of(false)})}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [
+      {title: 'TrainingPeaks to Intervals', value: Platform.DIRECTION_TP_INT},
+      {title: 'Intervals to TrainingPeaks', value: Platform.DIRECTION_INT_TP},
+      {title: 'TrainerRoad to TrainingPeaks', value: Platform.DIRECTION_TR_TP},
+      {title: 'TrainerRoad to Intervals', value: Platform.DIRECTION_TR_INT},
+    ];
+    fixture.detectChanges();
+
+    for (const direction of [Platform.DIRECTION_TP_INT, Platform.DIRECTION_INT_TP, Platform.DIRECTION_TR_TP, Platform.DIRECTION_TR_INT]) {
+      for (const [year, expectedStart, expectedEnd] of [
+        [2020, '2020-01-10', '2020-01-25'],
+        [2030, '2030-01-10', '2030-01-25'],
+      ] as const) {
+        component.formGroup.patchValue({
+          direction, horizon: 'custom', startDate: new Date(year, 0, 10), endDate: new Date(year, 0, 25),
+        });
+        fixture.detectChanges();
+        expect(component.formGroup.valid).toBeTrue();
+        component.submit();
+        expect(workoutClient.previewCalendarToCalendar.calls.mostRecent().args.slice(0, 2))
+          .toEqual([expectedStart, expectedEnd]);
+      }
+    }
+    fixture.destroy();
+  });
+
   it('uses the current local day for today and tomorrow after midnight', () => {
     jasmine.clock().install();
     try {
@@ -47,7 +168,7 @@ describe('Mirror confirmation', () => {
   it('reports a created job even when refreshing the job list fails', () => {
     const notification = {success: jasmine.createSpy('success'), error: jasmine.createSpy('error')};
     const workoutClient = {
-      getScheduleRequests: jasmine.createSpy().and.returnValues(of([]), throwError(() => new Error('unavailable'))),
+      getScheduleRequests: jasmine.createSpy().and.returnValues(of([]), of([]), throwError(() => new Error('unavailable'))),
       scheduleCopyCalendarToCalendar: jasmine.createSpy().and.returnValue(of(null)),
     };
     TestBed.configureTestingModule({
@@ -65,9 +186,123 @@ describe('Mirror confirmation', () => {
 
     fixture.componentInstance.scheduleToday();
 
+    expect(workoutClient.scheduleCopyCalendarToCalendar.calls.mostRecent().args[8]).toBe(3);
     expect(notification.success).toHaveBeenCalledOnceWith('Scheduled sync job');
     expect(notification.error).toHaveBeenCalledOnceWith(jasmine.stringMatching(/was scheduled.*will run until deleted/));
     expect(fixture.componentInstance.inProgress).toBeFalse();
+    fixture.destroy();
+  });
+
+  it('warns for conflicting schedule paths in either order and enforces workout-type overlap', () => {
+    let existing: any[] = [];
+    let confirm = false;
+    let onConfirm = () => {};
+    const workoutClient = {
+      getScheduleRequests: () => of(existing),
+      scheduleCopyCalendarToCalendar: jasmine.createSpy().and.returnValue(of(null)),
+    };
+    const notification = {success: jasmine.createSpy(), warning: jasmine.createSpy(), error: jasmine.createSpy()};
+    const dialog = {open: jasmine.createSpy().and.callFake(() => ({afterClosed: () => {
+      if (confirm) onConfirm();
+      return of(confirm);
+    }}))};
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: WorkoutClient, useValue: workoutClient},
+        {provide: NotificationService, useValue: notification},
+        {provide: MatDialog, useValue: dialog},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'TrainerRoad to Intervals', value: Platform.DIRECTION_TR_INT}];
+    fixture.detectChanges();
+
+    const pairs = [
+      [Platform.DIRECTION_TR_TP, Platform.DIRECTION_TR_INT, false],
+      [Platform.DIRECTION_TR_TP, Platform.DIRECTION_TP_INT, false],
+      [Platform.DIRECTION_TR_INT, Platform.DIRECTION_INT_TP, false],
+      [Platform.DIRECTION_TR_TP, Platform.DIRECTION_INT_TP, true],
+      [Platform.DIRECTION_TR_INT, Platform.DIRECTION_TP_INT, true],
+      [Platform.DIRECTION_TP_INT, Platform.DIRECTION_INT_TP, true],
+    ] as const;
+    for (const [first, second, warning] of pairs) {
+      for (const [scheduled, proposed] of [[first, second], [second, first]]) {
+        existing = [{id: 1, requestJson: JSON.stringify({...scheduled, types: ['RUN']})}];
+        component.formGroup.patchValue({direction: proposed});
+        dialog.open.calls.reset();
+        workoutClient.scheduleCopyCalendarToCalendar.calls.reset();
+        component.scheduleToday();
+        expect(dialog.open).toHaveBeenCalledTimes(warning ? 1 : 0);
+        expect(workoutClient.scheduleCopyCalendarToCalendar).toHaveBeenCalledTimes(warning ? 0 : 1);
+        if (warning) {
+          expect(dialog.open.calls.mostRecent().args[1].data.conflicts[0].message).toContain('already scheduled');
+        }
+      }
+    }
+
+    existing = [{id: 1, requestJson: JSON.stringify({...Platform.DIRECTION_TR_INT, types: ['BIKE']})}];
+    component.formGroup.patchValue({direction: Platform.DIRECTION_TR_INT});
+    workoutClient.scheduleCopyCalendarToCalendar.calls.reset();
+    component.scheduleToday();
+    expect(notification.warning).toHaveBeenCalledWith(jasmine.stringMatching(/Already scheduled: Ride/));
+    expect(workoutClient.scheduleCopyCalendarToCalendar).not.toHaveBeenCalled();
+
+    existing = [{id: 1, requestJson: JSON.stringify({...Platform.DIRECTION_TR_INT, types: ['RUN']})}];
+    component.formGroup.patchValue({direction: Platform.DIRECTION_TP_INT});
+    confirm = true;
+    component.scheduleToday();
+    expect(workoutClient.scheduleCopyCalendarToCalendar).toHaveBeenCalledTimes(1);
+
+    workoutClient.scheduleCopyCalendarToCalendar.calls.reset();
+    onConfirm = () => existing.push({id: 2, requestJson: JSON.stringify({...Platform.DIRECTION_INT_TP, types: ['RUN']})});
+    component.scheduleToday();
+    expect(notification.error).toHaveBeenCalledWith(jasmine.stringMatching(/jobs changed.*try again/i));
+    expect(workoutClient.scheduleCopyCalendarToCalendar).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('uses hours and minutes for custom schedules without blocking manual sync', () => {
+    const workoutClient = {
+      getScheduleRequests: () => of([]),
+      scheduleCopyCalendarToCalendar: jasmine.createSpy().and.returnValue(of(null)),
+    };
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: WorkoutClient, useValue: workoutClient},
+        {provide: NotificationService, useValue: {success: () => {}, error: () => {}}},
+        {provide: MatDialog, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'TrainerRoad to Intervals', value: Platform.DIRECTION_TR_INT}];
+    fixture.detectChanges();
+
+    component.scheduleIntervalPreset.setValue('60');
+    component.scheduleToday();
+    expect(workoutClient.scheduleCopyCalendarToCalendar.calls.mostRecent().args[8]).toBe(60);
+    component.scheduleIntervalPreset.setValue('custom');
+    for (const [hours, minutes] of [[0, 2], [24, 1], [-1, 3], [0, -1], [1.5, 0], [0, 3.5], [25, 0], [1, 60], [null, 3], [0, null]]) {
+      component.customIntervalHours.setValue(hours);
+      component.customIntervalMinutes.setValue(minutes);
+      fixture.detectChanges();
+      expect(component.isScheduleIntervalInvalid()).toBeTrue();
+      expect(fixture.nativeElement.querySelector('#btn-confirm').disabled).toBeFalse();
+      component.scheduleToday();
+    }
+    expect(workoutClient.scheduleCopyCalendarToCalendar).toHaveBeenCalledTimes(1);
+    for (const [hours, minutes, expected] of [[0, 3, 3], [1, 1, 61], [24, 0, 1440]]) {
+      component.customIntervalHours.setValue(hours);
+      component.customIntervalMinutes.setValue(minutes);
+      expect(component.isScheduleIntervalInvalid()).toBeFalse();
+      component.scheduleToday();
+      expect(workoutClient.scheduleCopyCalendarToCalendar.calls.mostRecent().args[8]).toBe(expected);
+    }
     fixture.destroy();
   });
 
@@ -122,7 +357,8 @@ describe('Mirror confirmation', () => {
     fixture.componentInstance.formGroup.patchValue({direction: Platform.DIRECTION_TP_INT});
     fixture.componentInstance.directionChanged();
     fixture.detectChanges();
-    expect(root.querySelector('button[aria-label="About the default start time"]')).toBeNull();
+    const trainingPeaksTimeHelp = fixture.debugElement.query(By.css('button[aria-label="About the default start time"]'));
+    expect(trainingPeaksTimeHelp.injector.get(MatTooltip).message).toContain("TrainingPeaks' time takes priority");
     fixture.componentInstance.formGroup.patchValue({direction: Platform.DIRECTION_TR_INT});
     fixture.componentInstance.directionChanged();
     fixture.detectChanges();
@@ -146,9 +382,9 @@ describe('Mirror confirmation', () => {
         {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([
           {id: 1, requestJson: JSON.stringify({...request, defaultStartTime: '12:01'})},
-          {id: 2, requestJson: JSON.stringify({...request, defaultStartTime: '00:00'})},
-          {id: 3, requestJson: JSON.stringify({...request, defaultStartTime: null})},
-          {id: 4, requestJson: JSON.stringify({...request, defaultStartTime: ''})},
+          {id: 2, requestJson: JSON.stringify({...request, defaultStartTime: '00:00', intervalMinutes: 60})},
+          {id: 3, requestJson: JSON.stringify({...request, defaultStartTime: null, intervalMinutes: 61})},
+          {id: 4, requestJson: JSON.stringify({...request, defaultStartTime: '', intervalMinutes: 1440})},
           {id: 5, requestJson: JSON.stringify(request)},
         ])}},
         {provide: NotificationService, useValue: {}},
@@ -160,9 +396,18 @@ describe('Mirror confirmation', () => {
     fixture.componentInstance.trainingTypes = [{title: 'Ride', value: 'BIKE'}];
     fixture.detectChanges();
 
+    const recurring: HTMLElement = fixture.nativeElement.querySelector('#recurring-sync');
+    const jobList: HTMLElement = fixture.nativeElement.querySelector('#all-scheduled-jobs');
+    expect(recurring.compareDocumentPosition(jobList) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(recurring.textContent).toContain('Create recurring job');
+    expect(recurring.textContent).toContain('Jobs continue until deleted');
     const jobs: NodeListOf<HTMLElement> = fixture.nativeElement.querySelectorAll('.scheduled-job');
     expect(jobs.length).toBe(5);
     expect(jobs[0].textContent).toContain('Default time: 12:01');
+    expect(jobs[0].textContent).toContain('Frequency: Every 3 minutes');
+    expect(jobs[1].textContent).toContain('Frequency: Every 1 hour');
+    expect(jobs[2].textContent).toContain('Frequency: Every 1 hour 1 minute');
+    expect(jobs[3].textContent).toContain('Frequency: Every 24 hours');
     expect(jobs[1].textContent).toContain('Default time: 00:00');
     for (const job of Array.from(jobs).slice(2)) {
       expect(job.textContent).toContain('No default time configured');

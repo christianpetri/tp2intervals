@@ -18,6 +18,9 @@ import org.springframework.beans.factory.annotation.Autowired
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
+import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.ArgumentMatchers.anyLong
+import com.fasterxml.jackson.databind.JsonMappingException
 import java.time.LocalDate
 
 class WorkoutJobSchedulerIT : BaseSpringITConfig() {
@@ -36,6 +39,98 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
         scheduleRequestRepository.deleteById(id)
         assertThat(scheduleRequestRepository.updateLastResult(id, """{"failed":true}""")).isEqualTo(0)
         assertThat(scheduleRequestRepository.findById(id)).isEmpty
+    }
+
+    @Test
+    fun `attempt claim persists and respects interval boundary`() {
+        val saved = scheduleRequestRepository.save(ScheduleRequestEntity("""{"test":true}"""))
+        val id = requireNotNull(saved.id)
+        try {
+            assertThat(scheduleRequestRepository.claimDueAttempt(id, 1_000_000, 820_000)).isEqualTo(1)
+            assertThat(scheduleRequestRepository.claimDueAttempt(id, 1_179_999, 999_999)).isZero()
+            assertThat(scheduleRequestRepository.claimDueAttempt(id, 1_180_000, 1_000_000)).isEqualTo(1)
+            assertThat(scheduleRequestRepository.findById(id).orElseThrow().lastAttemptAt).isEqualTo(1_180_000)
+        } finally {
+            scheduleRequestRepository.deleteById(id)
+        }
+    }
+
+    @Test
+    fun `interval defaults for old requests and rejects invalid values`() {
+        val mapper = ObjectMapperFactory.objectMapper()
+        val json = """{"types":["BIKE"],"skipSynced":true,"sourcePlatform":"INTERVALS","targetPlatform":"TRAINING_PEAKS"}"""
+        val request = mapper.readValue(json, C2CTodayScheduledRequest::class.java)
+        assertThat(request.intervalMinutes).isNull()
+        assertThat(mapper.readValue(json.dropLast(1) + ""","intervalMinutes":60}""", C2CTodayScheduledRequest::class.java).intervalMinutes).isEqualTo(60)
+        assertThrows(JsonMappingException::class.java) {
+            mapper.readValue(json.dropLast(1) + ""","intervalMinutes":3.5}""", C2CTodayScheduledRequest::class.java)
+        }
+        for (invalid in listOf(2, 1441)) {
+            assertThrows(IllegalArgumentException::class.java) { workoutScheduledJob.addRequest(request.copy(intervalMinutes = invalid)) }
+        }
+    }
+
+    @Test
+    fun `failed attempts use the configured interval and are not immediately retried`() {
+        val service = mock(WorkoutService::class.java)
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.INTERVALS, Platform.TRAINING_PEAKS, intervalMinutes = 60,
+        )
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1, 0)
+        org.mockito.Mockito.doThrow(IllegalStateException("test failure")).`when`(service).copyWorkoutsC2C(request.forToday())
+
+        val job = WorkoutScheduledJob(service, repository, mapper)
+        job.job()
+        job.job()
+
+        verify(service, org.mockito.Mockito.times(1)).copyWorkoutsC2C(request.forToday())
+        val claims = org.mockito.Mockito.mockingDetails(repository).invocations.filter { it.method.name == "claimDueAttempt" }
+        assertThat(claims).hasSize(2)
+        assertThat((claims[0].arguments[1] as Long) - (claims[0].arguments[2] as Long)).isEqualTo(3_600_000)
+        val saved = org.mockito.Mockito.mockingDetails(repository).invocations.single { it.method.name == "updateLastResult" }
+        assertThat(mapper.readValue(saved.arguments[1] as String, ScheduledSyncResult::class.java).failed).isTrue()
+    }
+
+    @Test
+    fun `new schedules default by direction while preserving explicit intervals`() {
+        val service = mock(WorkoutService::class.java)
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val job = WorkoutScheduledJob(service, repository, mapper)
+        val request = C2CTodayScheduledRequest(listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS)
+        job.addRequest(request)
+        job.addRequest(request.copy(sourcePlatform = Platform.INTERVALS, targetPlatform = Platform.TRAINING_PEAKS))
+        job.addRequest(request.copy(sourcePlatform = Platform.TRAINER_ROAD, targetPlatform = Platform.TRAINING_PEAKS))
+        job.addRequest(request.copy(intervalMinutes = 30))
+        val intervals = org.mockito.Mockito.mockingDetails(repository).invocations
+            .filter { it.method.name == "save" }
+            .map { mapper.readValue((it.arguments[0] as ScheduleRequestEntity).requestJson, C2CTodayScheduledRequest::class.java).intervalMinutes }
+        assertThat(intervals).containsExactly(60, 60, 3, 30)
+    }
+
+    @Test
+    fun `same direction rejects overlapping workout types regardless of interval or mode`() {
+        val service = mock(WorkoutService::class.java)
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val existing = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE, TrainingType.RUN), true, Platform.TRAINER_ROAD, Platform.INTERVALS,
+        )
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(existing))))
+        val job = WorkoutScheduledJob(service, repository, mapper)
+
+        val error = assertThrows(PlatformException::class.java) {
+            job.addRequest(existing.copy(types = listOf(TrainingType.RUN), intervalMinutes = 60,
+                trainerRoadSyncMode = TrainerRoadSyncMode.ADD_MISSING))
+        }
+        assertThat(error.message).contains("RUN")
+        verify(repository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any(ScheduleRequestEntity::class.java))
+        job.addRequest(existing.copy(types = listOf(TrainingType.SWIM)))
+        job.addRequest(existing.copy(targetPlatform = Platform.TRAINING_PEAKS))
+        verify(repository, org.mockito.Mockito.times(2)).save(org.mockito.ArgumentMatchers.any(ScheduleRequestEntity::class.java))
     }
 
     @Test
@@ -66,6 +161,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
     fun `old destructive schedules stay paused while new mirror schedules run`() {
         val service = mock(WorkoutService::class.java)
         val repository = mock(ScheduleRequestRepository::class.java)
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
         val mapper = ObjectMapperFactory.objectMapper()
         val oldMirror = C2CTodayScheduledRequest(
             listOf(TrainingType.BIKE), true, Platform.TRAINER_ROAD, Platform.INTERVALS,
@@ -110,6 +206,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
     fun `invalid and failing jobs do not prevent subsequent jobs`() {
         val service = mock(WorkoutService::class.java)
         val repository = mock(ScheduleRequestRepository::class.java)
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
         val mapper = ObjectMapperFactory.objectMapper()
         val old = C2CTodayScheduledRequest(
             listOf(TrainingType.BIKE), true, Platform.TRAINER_ROAD, Platform.INTERVALS, refreshSynced = true,

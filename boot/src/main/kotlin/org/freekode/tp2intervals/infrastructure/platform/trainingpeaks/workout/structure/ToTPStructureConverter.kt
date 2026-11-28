@@ -93,6 +93,6 @@ class ToTPStructureConverter(
         if (target.isSingleValue()) {
             TPTargetDTO.mainTarget(target.start)
         } else {
-            TPTargetDTO.mainTarget(target.start, target.end)
+            TPTargetDTO.mainTarget(minOf(target.start, target.end), maxOf(target.start, target.end))
         }
 }

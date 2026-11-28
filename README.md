@@ -48,7 +48,7 @@ To fix issues I can only relay on logs and HAR files from you.
 **TrainingPeaks**
 
 Athlete account
-* Sync planned workouts in calendar between Intervals.icu and TrainingPeaks (for today and tomorrow with free TP account)
+* Sync planned workouts between Intervals.icu and TrainingPeaks over a selected date range
 * Copy whole training plan from TrainingPeaks
 * Create training plan or workout folder on Intervals.icu from planned workouts on TrainingPeaks
 
@@ -60,8 +60,24 @@ Coach account
 * Copy workouts from TrainerRoad library to Intervals
 * Create training plan or workout folder on Intervals.icu from planned workouts on TrainerRoad
 
-Automatically schedule workouts for today, by checking your calendar every 3 minutes.
-Scheduled jobs persist across restarts; remove them using the delete button in the UI.
+Automatically schedule workouts for today at a per-job interval: 3 minutes, 1 hour,
+or a custom interval in whole hours and minutes, from 3 minutes to 24 hours. New TrainingPeaks ↔ Intervals.icu jobs
+default to 60 minutes; TrainerRoad jobs default to 3 minutes. Existing jobs without an interval
+continue to use 3 minutes.
+The first run happens on the next scheduler check; subsequent runs are at least the chosen interval
+after the previous attempt and may be delayed by other jobs. Failed attempts also wait for that interval.
+Scheduled jobs and their last attempt persist across restarts; remove jobs using the delete button in the UI.
+For each direction, a workout type can be scheduled in only one job; different types may use separate jobs.
+Existing jobs are not changed. Before adding a job, the UI warns about opposite TrainingPeaks/Intervals.icu
+directions or different sources targeting the same destination; you may cancel or proceed. The warning
+does not coordinate other app instances or external integrations.
+
+For TrainingPeaks to Intervals.icu Mirror, future TrainingPeaks calendar coverage has not been verified.
+If the source response omits a workout, Mirror may remove its eligible Intervals.icu counterpart.
+Review the preview carefully. TrainingPeaks Basic accounts may be unable to plan future workouts,
+including tomorrow; Premium supports future planning.
+Past-date Mirror syncs can also change or remove eligible workouts; not all completed or paired workouts
+can be identified.
 
 For TrainerRoad to Intervals.icu or TrainingPeaks, choose one of two sync behaviours:
 
@@ -78,12 +94,17 @@ For Intervals.icu matches, it compares the event name, type and generated descri
 steps). It compares the TrainerRoad start time when present, otherwise the selected default time.
 It does not compare a separately edited workout file or `workout_doc`. When neither time is set,
 Mirror preserves existing Intervals event times, and new workouts have no start time in Intervals.icu.
+Before updating or removing an Intervals.icu event, Mirror rechecks its ID and paired activity.
+When the source has no convertible structure, it also checks the resolved event and refuses to replace
+existing steps. These checks are not atomic with the write.
 The API request uses `00:00` for an unset time, which Intervals.icu treats as not set; an explicitly
 selected midnight is therefore indistinguishable from an unset time. A default local time can be set
 for integrations such as Hexis.
 For TrainingPeaks, Mirror compares the name, mapped workout type, planned duration, load, description,
 converted workout structure, and TrainerRoad start time or the default when provided. If neither time
 is provided, it preserves the existing planned time; new workouts have no planned time. Times are local.
+Description comparison ignores line-ending changes, leading and trailing whitespace on each line, and
+repeated blank lines because TrainingPeaks may normalize them.
 TrainingPeaks Mirror preserves unrelated workout fields when updating and skips workouts whose planned time is missing from
 the provider response or invalid, or whose non-empty structure cannot be read. It also skips workouts with
 available actual activity metrics, workouts that appear completed or whose completion data is missing, and rechecks
@@ -97,6 +118,15 @@ with that marker, syncing fails rather than creating a workout that cannot be re
 When copying a TrainingPeaks workout with a TrainerRoad marker to Intervals.icu, both IDs share one
 marker. Intervals.icu Mirror preserves the TrainingPeaks ID when updating the workout and can remove
 the workout if it becomes stale and removal is allowed. Conflicting or blank ID metadata is protected.
+TrainingPeaks to Intervals.icu Mirror skips matches with conflicting TrainerRoad IDs and rechecks
+those IDs before updating. For Intervals.icu sources, unselected types retain their identities for
+stale-removal checks without requiring their workout structures to be converted.
+TrainerRoad to TrainingPeaks Mirror preserves a clear existing Intervals.icu ID on updates and rejects
+conflicting IDs instead of replacing them.
+Calendar reconciliation validates outgoing additions and rechecks update targets during preview and before writes.
+It rechecks each target again immediately before updating, but remote changes or failures can still leave
+a partially applied sync. Copies
+omit an old ID belonging to the destination platform, so the newly created workout receives its own identity.
 It can overwrite or delete manual edits; an ID does not prove app ownership. If the ID is removed
 from an event's description, the app cannot recognize that event and may copy the workout again.
 Mirror can remove stale eligible events on empty days and for unselected workout types;
@@ -110,6 +140,11 @@ cause its marked destination workout to be considered stale; review the preview 
 Other calendar copies stop if such activities are present, instead of silently omitting them.
 Workouts with an interval whose starting power target is unavailable also stop the copy rather than
 substituting 0% FTP.
+When TrainerRoad provides per-second power samples, the app converts them into constant-target
+steps within one FTP percentage point of each sample. Incomplete samples stop the copy. If the
+provider returns no samples, the app logs a warning and uses interval targets; that fallback
+cannot preserve an unknown profile. The app does not enforce a Garmin step limit, and destination
+services may apply their own limits and target ranges.
 Activities outside the range are ignored.
 Choose 2 days (the recommended default), 7 days,
 4 weeks (all including today), or a custom range. TrainerRoad's simulated plans may change.
@@ -125,12 +160,15 @@ Overlapping TrainerRoad syncs are serialized within one application instance; do
 instances against the same calendar concurrently.
 Changes are not transactional: if a request fails, earlier changes may already have succeeded.
 
+For a step-by-step endpoint and data-fidelity check, see
+[Verifying calendar sync endpoints](doc/verify-sync-endpoints.md).
+
 
 ## Configuration
 Before using the application you need to configure access to platforms.
 Access to Intervals.icu is required, access to other platforms is optional.
 
-After you gathered all required configuration, you can click Confirm button.
+After you gather the required configuration, click **Save settings**.
 If everything is fine, you will be redirected to the home page.
 
 If your configuration is wrong. You will see an error that there is no access to particular platform.
@@ -138,6 +176,8 @@ Check all your values and save configuration again.
 
 ### Intervals.icu
 Copy API key and Athlete Id from [Settings page](https://intervals.icu/settings) in Developer Settings section on Intervals.icu web page.
+Use **Test connection** to check the entered API key and athlete ID without saving them.
+On success, the athlete's display name is shown when available.
 
 ### TrainingPeaks
 To use TrainingPeaks copy all cookies from request `https://tpapi.trainingpeaks.com/users/v3/token` and put it on Configuration page.
@@ -160,6 +200,12 @@ The unofficial, reverse-engineered API notes and sanitized example responses are
 <img src="https://github.com/freekode/tp2intervals/blob/main/docs/tr_guide.png?raw=true">
 
 Be aware, Firefox cuts long strings in Dev Tool window. Copy cookie value with right click -> Copy Value.
+
+## Backend tests
+
+Run `gradlew test` from the `boot` directory. The TrainerRoad and TrainingPeaks workout service integration
+test classes are disabled until their provider interactions are mocked: they depend on real calendar data and
+can create or delete workouts. Other integration tests continue to run against isolated test endpoints.
 
 ## Other ways to run the app
 ### Executable JAR
@@ -190,7 +236,7 @@ services:
 ## FAQ
 
 ### General
-* Ramp steps in TrainerRoad are not supported
+* Sampled TrainerRoad ramps are approximated as constant-target steps, not continuous ramps.
 * **MacOS arm64** Error: `"tp2intervals" is damaged and can’t be opened.`
   Run command in terminal `xattr -d com.apple.quarantine /Applications/tp2intervals.app` and then open app again
 * **MacOS** app is not signed. Usually you need to open it twice
@@ -214,7 +260,7 @@ Gather logs from [guide below](#how-to-get-logs). And in case of TrainerRoad pla
 
 #### How to get logs
 1. Go to Configuration
-2. In General section check Debug Mode, click Confirm
+2. In General, enable Debug mode and click Save settings
 3. Reproduce your issue
 4. Find log file according to your system
 
@@ -223,6 +269,17 @@ Gather logs from [guide below](#how-to-get-logs). And in case of TrainerRoad pla
 * Windows: %USERPROFILE%\AppData\Roaming\tp2intervals\logs\main.log
 * JAR: ./tp2intervals.log
 
+Debug mode records additional application events and stays enabled until switched off. It does not
+enable workout JSON logging. For investigating workout API changes, enable **Developer debug:
+sanitized workout API JSON** separately in General. It turns off when the backend restarts.
+It logs selected workout API requests and responses, without headers or URLs. Credentials, IDs,
+free-text values and unrecognized values are redacted; selected workout metrics and schema field names remain.
+Field names can themselves contain personal or sensitive data. Unusual or sensitive-looking field names
+are replaced, so some field names may still be hidden. Non-JSON, malformed and bodies larger than 1 MiB
+before or after sanitization are omitted. Sanitized logs are not anonymous: review them before sharing.
+Logs can grow quickly; Electron rotates at 8 MiB and retains one older log, while JAR retention differs.
+Disable Developer debug after reproducing the issue.
+
 #### How to record HAR file
 1. Open new tab in your browser
 2. Open dev tools, check Preserve log (Firefox Cog -> Persist Logs)
@@ -230,7 +287,7 @@ Gather logs from [guide below](#how-to-get-logs). And in case of TrainerRoad pla
    <img src="https://github.com/freekode/tp2intervals/blob/main/docs/har-1.png?raw=true" width="70%">
 3. Next steps are very important, as they simulate what the app does.
    Open TrainerRoad page, open workout library, find any workout, open workout page (the page where you have chart with workout steps, description, alternatives, etc.)
-4. In dev tools, click Export HAR (Firefox - Cog -> Save All as HAR), save the file and send it to me
+4. In dev tools, click Export HAR (Firefox - Cog -> Save All as HAR). HAR files can contain credentials and personal information; review and redact them before sharing.
 
    <img src="https://github.com/freekode/tp2intervals/blob/main/docs/har-2.png?raw=true" width="70%">
 

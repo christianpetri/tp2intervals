@@ -17,11 +17,107 @@
 }
 
 form {
-  padding: 10px;
+  max-width: 720px;
+  padding: 10px 0 24px;
 }
 
-.form-checkbox {
-  padding-bottom: 22px
+.configuration-header {
+  margin-bottom: 24px;
+}
+
+.configuration-header h1 {
+  margin: 0 0 8px;
+}
+
+.configuration-header p,
+.config-section p {
+  color: #424a5a;
+  line-height: 1.5;
+}
+
+.configuration-header p {
+  margin: 0;
+}
+
+.configuration-header .unsaved-message {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-left: 4px solid #a36100;
+  border-radius: 4px;
+  background: #fff4db;
+  color: #663d00;
+}
+
+.config-section {
+  padding: 20px 0;
+  border-top: 1px solid #dce0e8;
+}
+
+.config-section h2 {
+  margin: 0 0 16px;
+}
+
+.config-section h2 a {
+  margin-left: 4px;
+  color: #3f51b5;
+  font-size: 0.8em;
+}
+
+.config-section h2 a:focus-visible {
+  outline: 2px solid #283593;
+  outline-offset: 3px;
+}
+
+.config-section p {
+  margin: 0 0 16px;
+}
+
+.debug-option {
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  padding: 8px;
+  margin-bottom: 8px;
+}
+
+.debug-option-selected {
+  border-color: #c2185b;
+  background-color: #fdf4f7;
+}
+
+.debug-option mat-checkbox {
+  display: block;
+}
+
+.debug-title,
+.debug-description {
+  display: block;
+}
+
+.debug-description {
+  color: #555;
+  font-size: 0.9em;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.log-location {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.log-location summary {
+  color: #283593;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.log-location p {
+  margin: 12px 0 0;
+}
+
+.log-location ul {
+  margin: 4px 0 0;
+  padding-left: 24px;
 }
 
 .test-connection-row {

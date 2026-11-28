@@ -3,6 +3,7 @@ package org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout
 import java.time.LocalDate
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
+import org.freekode.tp2intervals.domain.TrainingType
 import org.freekode.tp2intervals.domain.librarycontainer.LibraryContainer
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
@@ -25,9 +26,9 @@ class IntervalsWorkoutRepository(
     override fun platform() = Platform.INTERVALS
 
     override fun saveWorkoutsToCalendar(workouts: List<Workout>) {
-        workouts.forEach {
-            val toIntervalsWorkoutConverter = ToIntervalsWorkoutConverter()
-            val request = toIntervalsWorkoutConverter.createEventRequestDTO(it)
+        val converter = ToIntervalsWorkoutConverter()
+        val requests = workouts.map { converter.createEventRequestDTO(it) }
+        requests.forEach { request ->
             intervalsApiClient.createEvent(intervalsConfigurationRepository.getConfiguration().athleteId, request)
         }
     }
@@ -47,45 +48,93 @@ class IntervalsWorkoutRepository(
         }
     }
 
+    override fun saveSyncedWorkouts(sourcePlatform: Platform, workouts: List<Workout>) {
+        if (sourcePlatform == Platform.TRAINER_ROAD) {
+            saveTrainerRoadWorkoutsToCalendar(workouts)
+            return
+        }
+        if (workouts.any { it.date == null || it.details.externalData.idFor(sourcePlatform).isNullOrBlank() }) {
+            throw PlatformException(sourcePlatform, "Cannot save a workout without a source ID and date")
+        }
+        val athleteId = intervalsConfigurationRepository.getConfiguration().athleteId
+        val converter = ToIntervalsWorkoutConverter()
+        val requests = workouts.map { converter.createEventRequestDTO(it) }
+        requests.forEach { request ->
+            val response = intervalsApiClient.createEvent(athleteId, request)
+            if (response == null || response.id <= 0) {
+                throw PlatformException(Platform.INTERVALS, "Intervals.icu did not confirm the event ID; check the calendar before retrying")
+            }
+        }
+    }
+
+    override fun validateSyncedWorkouts(sourcePlatform: Platform, workouts: List<Workout>) {
+        val converter = ToIntervalsWorkoutConverter()
+        workouts.forEach { converter.createEventRequestDTO(it) }
+    }
+
+    override fun validateSyncedUpdates(sourcePlatform: Platform, updates: List<Pair<Workout, Workout>>) {
+        updates.forEach { (source, target) -> validateSyncedUpdate(source, target, sourcePlatform) }
+    }
+
     override fun hasExplicitTrainerRoadId(workout: Workout): Boolean {
         return workout.details.externalData.hasClearTrainerRoadId(workout.details.description) &&
             !ExternalData.hasAmbiguousMetadata(workout.details.description)
     }
 
+    override fun hasExplicitSyncId(workout: Workout, sourcePlatform: Platform): Boolean =
+        !workout.protectedFromTrainerRoadSync &&
+            (if (sourcePlatform == Platform.TRAINER_ROAD) {
+                workout.details.externalData.hasClearTrainerRoadId(workout.details.description)
+            } else {
+                workout.details.externalData.hasClearId(sourcePlatform, workout.details.description)
+            }) &&
+            !ExternalData.hasAmbiguousMetadata(workout.details.description)
+
     override fun isTrainerRoadWorkoutUpToDate(source: Workout, target: Workout): Boolean {
+        return isSyncedWorkoutUpToDate(source, target, Platform.TRAINER_ROAD)
+    }
+
+    override fun isSyncedWorkoutUpToDate(source: Workout, target: Workout, sourcePlatform: Platform): Boolean {
         val date = target.date ?: return false
         val time = target.startTime ?: return false
-        if (source.date != date || source.details.externalData.trainerRoadId != target.details.externalData.trainerRoadId) return false
-        val withTrainingPeaksId = preserveTrainingPeaksId(source, target)
-        val workout = if (source.startTime == null) withTrainingPeaksId.withStartTime(time) else withTrainingPeaksId
+        if (source.date != date || source.details.externalData.idFor(sourcePlatform) != target.details.externalData.idFor(sourcePlatform) ||
+            !hasExplicitSyncId(target, sourcePlatform)) return false
+        val workoutWithExternalIds = preserveExternalIds(source, target)
+        val workout = if (source.startTime == null) workoutWithExternalIds.withStartTime(time) else workoutWithExternalIds
         val expected = ToIntervalsWorkoutConverter().createEventRequestDTO(workout)
         fun normalize(text: String) = text.replace("\r\n", "\n").replace("\r", "\n")
+        val metadata = workout.details.externalData.copy(intervalsId = null)
+        val marker = metadata.toSimpleString()
+        val actualDescription = normalize(target.details.description.orEmpty())
+        val descriptionsMatch = normalize(expected.description) == actualDescription ||
+            (expected.description.endsWith(marker) &&
+                normalize(expected.description.removeSuffix(marker) + metadata.toLegacySimpleString()) == actualDescription)
         return expected.name == target.details.name &&
             expected.type == IntervalsTrainingTypeMapper.getByTrainingType(target.details.type) &&
             java.time.LocalDateTime.parse(expected.start_date_local) == date.atTime(time) &&
-            normalize(expected.description) == normalize(target.details.description.orEmpty())
+            descriptionsMatch
     }
 
     override fun deleteSyncedWorkout(workout: Workout) {
-        if (!hasExplicitTrainerRoadId(workout)) {
-            throw PlatformException(Platform.INTERVALS, "Cannot delete an event without a clear TrainerRoad ID")
+        deleteSyncedWorkout(workout, Platform.TRAINER_ROAD)
+    }
+
+    override fun deleteSyncedWorkout(workout: Workout, sourcePlatform: Platform) {
+        if (!hasExplicitSyncId(workout, sourcePlatform)) {
+            throw PlatformException(Platform.INTERVALS, "Cannot delete an event without a clear ${sourcePlatform.title} ID")
         }
         val eventId = workout.details.externalData.intervalsId?.takeIf { it.isNotBlank() }
             ?: throw PlatformException(Platform.INTERVALS, "Cannot delete a workout without an Intervals.icu event ID")
+        requireCurrentSyncedWorkout(workout, eventId, sourcePlatform)
         intervalsApiClient.deleteEvent(intervalsConfigurationRepository.getConfiguration().athleteId, eventId)
     }
 
     override fun updateSyncedWorkout(source: Workout, target: Workout) {
-        val sourceId = source.details.externalData.trainerRoadId
-        if (sourceId.isNullOrBlank() || !hasExplicitTrainerRoadId(target) ||
-            sourceId != target.details.externalData.trainerRoadId ||
-            source.date == null || source.date != target.date) {
-            throw PlatformException(Platform.INTERVALS, "Cannot update an event without a matching TrainerRoad ID and date")
-        }
-        val eventId = target.details.externalData.intervalsId?.takeIf { it.isNotBlank() }
-            ?: throw PlatformException(Platform.INTERVALS, "Cannot update a workout without an Intervals.icu event ID")
-        val withTrainingPeaksId = preserveTrainingPeaksId(source, target)
-        val workout = if (source.startTime == null) withTrainingPeaksId.withStartTime(target.startTime) else withTrainingPeaksId
+        updateSyncedWorkout(source, target, Platform.TRAINER_ROAD)
+    }
+
+    override fun updateSyncedWorkout(source: Workout, target: Workout, sourcePlatform: Platform) {
+        val (eventId, workout) = validateSyncedUpdate(source, target, sourcePlatform)
         val result = intervalsApiClient.updateEvent(
             intervalsConfigurationRepository.getConfiguration().athleteId,
             eventId,
@@ -96,11 +145,63 @@ class IntervalsWorkoutRepository(
         }
     }
 
-    private fun preserveTrainingPeaksId(source: Workout, target: Workout): Workout {
-        val trainingPeaksId = target.details.externalData.trainingPeaksId ?: return source
-        return source.copy(details = source.details.copy(
-            externalData = source.details.externalData.withTrainingPeaks(trainingPeaksId),
-        ))
+    private fun validateSyncedUpdate(source: Workout, target: Workout, sourcePlatform: Platform): Pair<String, Workout> {
+        val sourceId = source.details.externalData.idFor(sourcePlatform)
+        if (sourceId.isNullOrBlank() || !hasExplicitSyncId(target, sourcePlatform) ||
+            sourceId != target.details.externalData.idFor(sourcePlatform) ||
+            source.date == null || source.date != target.date) {
+            throw PlatformException(Platform.INTERVALS, "Cannot update an event without a matching ${sourcePlatform.title} ID and date")
+        }
+        val eventId = target.details.externalData.intervalsId?.takeIf { it.isNotBlank() }
+            ?: throw PlatformException(Platform.INTERVALS, "Cannot update a workout without an Intervals.icu event ID")
+        val current = requireCurrentSyncedWorkout(target, eventId, sourcePlatform)
+        if (sourcePlatform == Platform.TRAINING_PEAKS &&
+            source.details.externalData.hasConflictingTrainerRoadId(current.details.externalData)) {
+            throw PlatformException(Platform.INTERVALS, "Conflicting TrainerRoad IDs; review both workouts before syncing")
+        }
+        if (source.structure == null) {
+            requireNoExistingStructure(current, eventId, sourcePlatform)
+        }
+        val workoutWithExternalIds = preserveExternalIds(source, current)
+        val workout = if (source.startTime == null) workoutWithExternalIds.withStartTime(current.startTime) else workoutWithExternalIds
+        ToIntervalsWorkoutConverter().createEventRequestDTO(workout)
+        return eventId to workout
+    }
+
+    private fun preserveExternalIds(source: Workout, target: Workout): Workout {
+        val sourceData = source.details.externalData
+        val targetData = target.details.externalData
+        val externalData = sourceData.copy(
+            trainingPeaksId = sourceData.trainingPeaksId ?: targetData.trainingPeaksId,
+            trainerRoadId = sourceData.trainerRoadId ?: targetData.trainerRoadId,
+        )
+        return source.copy(details = source.details.copy(externalData = externalData))
+    }
+
+    private fun requireCurrentSyncedWorkout(target: Workout, eventId: String, sourcePlatform: Platform): Workout {
+        val date = target.date ?: throw PlatformException(Platform.INTERVALS, "Cannot modify an event without a date")
+        val current = getWorkoutsForReconciliation(date, date)
+            .singleOrNull { it.details.externalData.intervalsId == eventId }
+        if (current == null || current.date != date || !hasExplicitSyncId(current, sourcePlatform) ||
+            current.details.externalData.idFor(sourcePlatform) != target.details.externalData.idFor(sourcePlatform)) {
+            throw PlatformException(Platform.INTERVALS, "The event changed or became paired; preview again before syncing")
+        }
+        return current
+    }
+
+    private fun requireNoExistingStructure(target: Workout, eventId: String, sourcePlatform: Platform) {
+        val date = requireNotNull(target.date)
+        val event = getResolvedCalendarEvents(date, date).singleOrNull { it.id.toString() == eventId && it.isWorkout() }
+            ?: throw PlatformException(Platform.INTERVALS, "The event changed; preview again before syncing")
+        val data = ExternalData.empty().withIntervals(eventId).fromSimpleString(event.description.orEmpty())
+        if (event.start_date_local.toLocalDate() != date || event.paired_activity_id != null ||
+            data.idFor(sourcePlatform) != target.details.externalData.idFor(sourcePlatform) ||
+            !data.hasClearId(sourcePlatform, event.description)) {
+            throw PlatformException(Platform.INTERVALS, "The event changed or became paired; preview again before syncing")
+        }
+        if (event.workout_doc?.steps?.isNotEmpty() == true) {
+            throw PlatformException(Platform.INTERVALS, "The source workout has no convertible structure; existing Intervals.icu steps were preserved")
+        }
     }
 
     override fun saveWorkoutsToLibrary(libraryContainer: LibraryContainer, workouts: List<Workout>) {
@@ -116,6 +217,28 @@ class IntervalsWorkoutRepository(
     override fun getWorkoutsFromCalendar(startDate: LocalDate, endDate: LocalDate): List<Workout> =
         getCalendarWorkouts(startDate, endDate)
 
+    override fun getWorkoutsForReconciliationSource(startDate: LocalDate, endDate: LocalDate, types: List<TrainingType>): List<Workout> =
+        getResolvedCalendarEvents(startDate, endDate).filter { it.isWorkout() }.map { event ->
+            if (event.mapType() !in types) {
+                val data = ExternalData.empty().withIntervals(event.id.toString())
+                    .fromSimpleString(event.description.orEmpty())
+                return@map Workout(
+                    WorkoutDetails(event.mapType(), event.name, event.description, null, null, data),
+                    event.start_date_local.toLocalDate(), null, event.start_date_local.toLocalTime(),
+                    protectedFromTrainerRoadSync = event.paired_activity_id != null,
+                )
+            }
+            val workout = try {
+                FromIntervalsWorkoutConverter(event).toWorkout()
+            } catch (e: PlatformException) {
+                throw PlatformException(
+                    Platform.INTERVALS,
+                    "Cannot convert Intervals.icu event ${event.id}; no workouts were changed: ${e.message}",
+                )
+            }
+            workout.copy(protectedFromTrainerRoadSync = event.paired_activity_id != null)
+        }
+
     override fun getWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> {
         val configuration = intervalsConfigurationRepository.getConfiguration()
         return intervalsApiClient.getEventsForReconciliation(configuration.athleteId, startDate.toString(), endDate.toString())
@@ -126,13 +249,18 @@ class IntervalsWorkoutRepository(
                 Workout(
                     WorkoutDetails(event.mapType(), event.name, event.description, event.mapDuration(), event.icu_training_load, externalData),
                     event.start_date_local.toLocalDate(), null, event.start_date_local.toLocalTime(),
+                    protectedFromTrainerRoadSync = event.paired_activity_id != null,
                 )
             }
     }
 
     private fun getCalendarWorkouts(startDate: LocalDate, endDate: LocalDate): List<Workout> {
+        return getResolvedCalendarEvents(startDate, endDate).filter { it.isWorkout() }.mapNotNull { toWorkout(it) }
+    }
+
+    private fun getResolvedCalendarEvents(startDate: LocalDate, endDate: LocalDate): List<IntervalsEventDTO> {
         val configuration = intervalsConfigurationRepository.getConfiguration()
-        val events = intervalsApiClient.getEvents(
+        return intervalsApiClient.getEvents(
             configuration.athleteId,
             startDate.toString(),
             endDate.toString(),
@@ -140,7 +268,6 @@ class IntervalsWorkoutRepository(
             configuration.hrRange,
             configuration.paceRange,
         )
-        return events.filter { it.isWorkout() }.mapNotNull { toWorkout(it) }
     }
 
     override fun getWorkoutFromLibrary(externalData: ExternalData): Workout {

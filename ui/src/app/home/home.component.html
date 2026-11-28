@@ -1,6 +1,20 @@
-<p>
-  Third Party to Intervals. Copy your workouts from TrainerRoad and TrainingPeaks to Intervals.icu
-</p>
-<p>
-  Choose a platform from the top bar
-</p>
+<section class="welcome" aria-labelledby="welcome-title">
+  <h1 id="welcome-title">Welcome to tp2intervals</h1>
+  <p>Sync planned workouts across TrainerRoad, TrainingPeaks and Intervals.icu.</p>
+  <p>To get started, connect the platforms you want to use.</p>
+  <a class="setup-link" routerLink="/config">Open configuration <span aria-hidden="true">&rarr;</span></a>
+</section>
+
+<section class="platforms" aria-labelledby="platforms-title">
+  <h2 id="platforms-title">Explore sync and copy options</h2>
+  <div class="platform-grid">
+    <a class="platform-card" routerLink="/training-peaks">
+      <h3>TrainingPeaks <span aria-hidden="true">&rarr;</span></h3>
+      <p>Sync calendar workouts between TrainingPeaks and Intervals.icu. Copy TrainingPeaks plans, library folders or calendar workouts to the Intervals.icu library.</p>
+    </a>
+    <a class="platform-card" routerLink="/trainer-road">
+      <h3>TrainerRoad <span aria-hidden="true">&rarr;</span></h3>
+      <p>Sync TrainerRoad calendar workouts to TrainingPeaks or Intervals.icu. Copy workouts from the TrainerRoad calendar or library to the Intervals.icu library.</p>
+    </a>
+  </div>
+</section>

@@ -37,6 +37,10 @@ class ConfigurationController(
         return ResponseEntity.ok().build()
     }
 
+    @PostMapping("/api/configuration/intervals/test")
+    fun testIntervalsConnection(@RequestBody requestDTO: IntervalsConnectionTestRequestDTO) =
+        configurationService.testIntervalsConnection(requestDTO.apiKey, requestDTO.athleteId)
+
     @PostMapping("/api/configuration/trainer-road/test")
     fun testTrainerRoadConnection(
         @RequestBody requestDTO: PlatformConnectionTestRequestDTO,

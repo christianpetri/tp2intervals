@@ -12,6 +12,7 @@ import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.WorkoutRepository
 import org.freekode.tp2intervals.domain.workout.TrainerRoadReconciliationSource
 import org.freekode.tp2intervals.app.workout.CopyFromCalendarToCalendarRequest
+import org.freekode.tp2intervals.app.workout.SkippedSyncReason
 import org.freekode.tp2intervals.app.workout.TrainerRoadSyncMode
 import org.freekode.tp2intervals.app.workout.WorkoutService
 import org.freekode.tp2intervals.domain.workout.structure.SingleStep
@@ -25,14 +26,18 @@ import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configurat
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.TPToWorkoutConverter
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.TPWorkoutCalendarResponseDTO
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.`when`
 import org.springframework.util.ResourceUtils
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 
 class IntervalsWorkoutRepositoryTest {
@@ -117,6 +122,30 @@ class IntervalsWorkoutRepositoryTest {
         // 10m Z3-Z4
         assertEquals(76, (structure.steps[4] as SingleStep).target.start)
         assertEquals(105, (structure.steps[4] as SingleStep).target.end)
+    }
+
+    @Test
+    fun `preserves a TrainerRoad single power target instead of the resolved tolerance`() {
+        fun convert(description: String): SingleStep {
+            val event = objectMapper.readValue(
+                """{"id":42,"name":"Workout","description":${objectMapper.writeValueAsString(description)},
+                    "start_date_local":"2026-11-28T00:00:00","category":"WORKOUT","type":"Ride",
+                    "workout_doc":{"ftp":250,"target":"POWER","steps":[{
+                      "text":"Work","duration":60,"power":{"value":94,"units":"%ftp"},
+                      "_power":{"value":235,"start":230,"end":240}
+                    }]}}""",
+                IntervalsEventDTO::class.java,
+            )
+            return FromIntervalsWorkoutConverter(event).toWorkout().structure!!.steps.single() as SingleStep
+        }
+
+        val trainerRoad = convert("Workout\n//////////\ntrainerRoadId=123")
+        assertEquals(94, trainerRoad.target.start)
+        assertEquals(94, trainerRoad.target.end)
+
+        val ordinaryIntervals = convert("Workout")
+        assertEquals(92, ordinaryIntervals.target.start)
+        assertEquals(96, ordinaryIntervals.target.end)
     }
 
     @Test
@@ -214,6 +243,142 @@ class IntervalsWorkoutRepositoryTest {
     }
 
     @Test
+    fun `protects paired Intervals events from source calendar reconciliation`() {
+        val day = LocalDate.of(2026, 11, 23)
+        val event = objectMapper.readValue(
+            """{"id":42,"name":"Workout","description":"//////////\ntrainingPeaksId=tp-1","start_date_local":"2026-11-23T18:30:00","category":"WORKOUT","type":"Ride","paired_activity_id":7}""",
+            IntervalsEventIdentityDTO::class.java,
+        )
+        val api = RecordingClient(events = listOf(event))
+        val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
+        val target = repository.getWorkoutsForReconciliation(day, day).single()
+
+        assertTrue(target.protectedFromTrainerRoadSync)
+        assertFalse(repository.hasExplicitSyncId(target, Platform.TRAINING_PEAKS))
+        assertThrows(org.freekode.tp2intervals.infrastructure.PlatformException::class.java) {
+            repository.deleteSyncedWorkout(target, Platform.TRAINING_PEAKS)
+        }
+        assertTrue(api.deletedEventIds.isEmpty())
+    }
+
+    @Test
+    fun `resolved reconciliation source retains structure identity and paired protection`() {
+        val date = LocalDate.of(2026, 11, 23)
+        val fixture = objectMapper.readTree(ResourceUtils.getFile("classpath:intervals-events-response.json"))
+            .first { it.path("name").asText() == "hr test" }.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+        fixture.put("paired_activity_id", 7)
+        val event = objectMapper.treeToValue(fixture, IntervalsEventDTO::class.java)
+        val api = mock(IntervalsApiClient::class.java)
+        `when`(api.getEvents("athleteId", date.toString(), date.toString(), 0.1f, 0.2f, 0.3f))
+            .thenReturn(listOf(event))
+        val workout = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
+            .getWorkoutsForReconciliationSource(date, date, listOf(TrainingType.BIKE)).single()
+
+        assertEquals(5, requireNotNull(workout.structure).steps.size)
+        assertEquals(event.id.toString(), workout.details.externalData.intervalsId)
+        assertEquals(event.start_date_local.toLocalTime(), workout.startTime)
+        assertTrue(workout.protectedFromTrainerRoadSync)
+    }
+
+    @Test
+    fun `unconvertible source event aborts reconciliation instead of appearing stale`() {
+        val date = LocalDate.of(2026, 11, 23)
+        val fixture = objectMapper.readTree(ResourceUtils.getFile("classpath:intervals-events-response.json"))
+            .first { it.path("name").asText() == "hr test" }.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+        (fixture.get("workout_doc") as com.fasterxml.jackson.databind.node.ObjectNode).put("target", "UNSUPPORTED")
+        val event = objectMapper.treeToValue(fixture, IntervalsEventDTO::class.java)
+        val api = mock(IntervalsApiClient::class.java)
+        `when`(api.getEvents("athleteId", date.toString(), date.toString(), 0.1f, 0.2f, 0.3f))
+            .thenReturn(listOf(event))
+
+        assertThrows(PlatformException::class.java) {
+            IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
+                .getWorkoutsForReconciliationSource(date, date, listOf(TrainingType.BIKE))
+        }
+    }
+
+    @Test
+    fun `mirror retains an unsupported unselected source identity while syncing selected workouts`() {
+        val date = LocalDate.of(2026, 11, 23)
+        val fixture = objectMapper.readTree(ResourceUtils.getFile("classpath:intervals-events-response.json"))
+            .first { it.path("name").asText() == "hr test" }.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+        fixture.put("id", 42).put("type", "Run").put("start_date_local", "2026-11-23T18:00:00")
+        (fixture.get("workout_doc") as com.fasterxml.jackson.databind.node.ObjectNode).put("target", "UNSUPPORTED")
+        val unsupported = objectMapper.treeToValue(fixture, IntervalsEventDTO::class.java)
+        val selected = objectMapper.readValue(
+            """{"id":43,"name":"Bike","start_date_local":"2026-11-23T18:00:00","category":"WORKOUT","type":"Ride"}""",
+            IntervalsEventDTO::class.java,
+        )
+        val source = IntervalsWorkoutRepository(RecordingClient(resolvedEvents = listOf(unsupported, selected)), intervalsConfigurationRepository)
+        val target = mock(WorkoutRepository::class.java)
+        `when`(target.platform()).thenReturn(Platform.TRAINING_PEAKS)
+        val existing = Workout(WorkoutDetails(TrainingType.RUN, "Run", "//////////\nintervalsId=42",
+            null, null, ExternalData.empty().withIntervals("42").withTrainingPeaks("tp-42")), date, null)
+        `when`(target.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(existing))
+        `when`(target.hasExplicitSyncId(existing, Platform.INTERVALS)).thenReturn(true)
+        val service = WorkoutService(listOf(source, target), emptyList())
+        val request = CopyFromCalendarToCalendarRequest(date, date, listOf(TrainingType.BIKE), true,
+            Platform.INTERVALS, Platform.TRAINING_PEAKS, trainerRoadSyncMode = TrainerRoadSyncMode.MIRROR,
+            allowStaleRemoval = true)
+
+        val preview = service.previewTrainerRoadSync(request)
+        assertEquals(1, preview.copied)
+        assertEquals(1, preview.filteredOut)
+        assertEquals(0, preview.removed)
+        assertEquals(preview, service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions)))
+        verify(target, never()).deleteSyncedWorkout(existing, Platform.INTERVALS)
+    }
+
+    @Test
+    fun `TrainingPeaks mirror skips conflicting TrainerRoad identities and preserves compatible identities`() {
+        val day = LocalDate.of(2026, 11, 23)
+        for ((sourceId, targetId) in listOf("123" to "999", "123" to "123", null to "123", "123" to null)) {
+            val marker = "//////////\ntrainingPeaksId=456" + (targetId?.let { "\ntrainerRoadId=$it" } ?: "")
+            val event = IntervalsEventIdentityDTO(42, "Old", marker, day.atTime(18, 30), "WORKOUT", "Ride")
+            val api = RecordingClient(events = listOf(event))
+            val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
+            val data = ExternalData.empty().withTrainingPeaks("456").let { if (sourceId == null) it else it.withTrainerRoad(sourceId) }
+            val workout = Workout(WorkoutDetails(TrainingType.BIKE, "Changed", "Notes", null, null, data), day, null)
+            val source = mock(WorkoutRepository::class.java)
+            `when`(source.platform()).thenReturn(Platform.TRAINING_PEAKS)
+            `when`(source.getWorkoutsForReconciliation(day, day)).thenReturn(listOf(workout))
+            val service = WorkoutService(listOf(source, repository), emptyList())
+            val request = CopyFromCalendarToCalendarRequest(day, day, listOf(TrainingType.BIKE), true,
+                Platform.TRAINING_PEAKS, Platform.INTERVALS, trainerRoadSyncMode = TrainerRoadSyncMode.MIRROR,
+                allowStaleRemoval = true)
+            val preview = service.previewTrainerRoadSync(request)
+            assertEquals(preview, service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions)))
+            if (sourceId != null && targetId != null && sourceId != targetId) {
+                assertEquals(SkippedSyncReason.CONFLICTING_TRAINERROAD_ID, preview.skippedWorkouts.single().reason)
+                assertTrue(api.updatedRequests.isEmpty())
+                assertTrue(api.deletedEventIds.isEmpty())
+            } else {
+                assertEquals(1, preview.updated)
+                val updatedData = ExternalData.empty().fromSimpleString(api.updatedRequests.single().second.description)
+                assertEquals(sourceId ?: targetId, updatedData.trainerRoadId)
+            }
+        }
+    }
+
+    @Test
+    fun `TrainingPeaks update rechecks TrainerRoad identity after planning`() {
+        val day = LocalDate.of(2026, 11, 23)
+        val old = IntervalsEventIdentityDTO(42, "Old", "//////////\ntrainingPeaksId=456\ntrainerRoadId=123",
+            day.atTime(18, 30), "WORKOUT", "Ride")
+        val changed = IntervalsEventIdentityDTO(42, "Old", "//////////\ntrainingPeaksId=456\ntrainerRoadId=999",
+            day.atTime(18, 30), "WORKOUT", "Ride")
+        val oldRepository = IntervalsWorkoutRepository(RecordingClient(events = listOf(old)), intervalsConfigurationRepository)
+        val target = oldRepository.getWorkoutsForReconciliation(day, day).single()
+        val api = RecordingClient(events = listOf(changed))
+        val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
+        val source = Workout(WorkoutDetails(TrainingType.BIKE, "Changed", "Notes", null, null,
+            ExternalData.empty().withTrainingPeaks("456").withTrainerRoad("123")), day, null)
+
+        assertThrows(PlatformException::class.java) { repository.updateSyncedWorkout(source, target, Platform.TRAINING_PEAKS) }
+        assertTrue(api.updatedRequests.isEmpty())
+    }
+
+    @Test
     fun `refuses deletion without both IDs`() {
         val api = RecordingClient()
         val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
@@ -260,7 +425,10 @@ class IntervalsWorkoutRepositoryTest {
 
     @Test
     fun `update preserves an existing midnight time when no default is specified`() {
-        val api = RecordingClient()
+        val api = RecordingClient(events = listOf(IntervalsEventIdentityDTO(
+            42, "Workout", "//////////\ntrainerRoadId=123", LocalDateTime.of(2026, 11, 23, 0, 0),
+            "WORKOUT", "Ride",
+        )))
         val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
         val source = trainerRoadWorkout("Workout")
         val target = source.copy(
@@ -322,7 +490,12 @@ class IntervalsWorkoutRepositoryTest {
             """{"id":42,"name":${objectMapper.writeValueAsString(name)},"description":${objectMapper.writeValueAsString(description)},"start_date_local":"2026-11-23T18:30:00","category":"WORKOUT","type":"Ride"}""",
             IntervalsEventIdentityDTO::class.java,
         )
-        val api = RecordingClient(events = listOf(event("Workout", rendered.description)))
+        val legacyDescription = rendered.description.replace(
+            "//////////\ntrainingPeaksId=456\ntrainerRoadId=123",
+            "                //////////\n                trainingPeaksId=456\ntrainerRoadId=123",
+        )
+        assertTrue(legacyDescription != rendered.description)
+        val api = RecordingClient(events = listOf(event("Workout", legacyDescription)))
         val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
         val trainerRoad = mock(WorkoutRepository::class.java)
         `when`(trainerRoad.platform()).thenReturn(Platform.TRAINER_ROAD)
@@ -335,6 +508,10 @@ class IntervalsWorkoutRepositoryTest {
         val service = WorkoutService(listOf(trainerRoad, repository), emptyList())
         assertEquals(0, service.copyWorkoutsC2C(request).updated)
         assertTrue(api.updatedRequests.isEmpty())
+        val target = repository.getWorkoutsForReconciliation(day, day).single()
+        assertFalse(repository.isTrainerRoadWorkoutUpToDate(
+            source, target.copy(details = target.details.copy(description = legacyDescription.replace("Workout description", "Changed"))),
+        ))
 
         val changed = source.copy(details = source.details.copy(name = "Updated"))
         `when`(trainerRoad.getTrainerRoadReconciliationSource(day, day))
@@ -410,6 +587,35 @@ class IntervalsWorkoutRepositoryTest {
     }
 
     @Test
+    fun `TrainingPeaks mirror recognizes legacy multi-ID formatting without hiding content changes`() {
+        val day = LocalDate.of(2026, 11, 23)
+        val source = TPToWorkoutConverter().toWorkout(TPWorkoutCalendarResponseDTO(
+            day.atStartOfDay(), "456", 2, "Workout", null, null,
+            "Description\n//////////\ntrainerRoadId=123", null, null,
+        ))
+        val time = LocalTime.of(18, 30)
+        val rendered = ToIntervalsWorkoutConverter().createEventRequestDTO(source.withStartTime(time))
+        val legacy = rendered.description.replace(
+            "//////////\ntrainingPeaksId=456\ntrainerRoadId=123",
+            "                //////////\n                trainingPeaksId=456\ntrainerRoadId=123",
+        )
+        assertTrue(legacy != rendered.description)
+        val target = source.copy(
+            details = source.details.copy(
+                description = legacy,
+                externalData = source.details.externalData.withIntervals("42"),
+            ),
+            startTime = time,
+        )
+        val repository = IntervalsWorkoutRepository(RecordingClient(), intervalsConfigurationRepository)
+
+        assertTrue(repository.isSyncedWorkoutUpToDate(source, target, Platform.TRAINING_PEAKS))
+        assertFalse(repository.isSyncedWorkoutUpToDate(
+            source.copy(details = source.details.copy(name = "Changed")), target, Platform.TRAINING_PEAKS,
+        ))
+    }
+
+    @Test
     fun `update requires matching IDs and a confirmed event response`() {
         val api = RecordingClient(confirmUpdate = false)
         val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
@@ -455,6 +661,43 @@ class IntervalsWorkoutRepositoryTest {
         }
         assertEquals(1, api.updatedRequests.size)
         assertEquals(1, api.deletedEventIds.size)
+    }
+
+    @Test
+    fun `rechecks TrainerRoad events that became paired before update or deletion`() {
+        val api = RecordingClient(events = listOf(IntervalsEventIdentityDTO(
+            42, "Workout", "//////////\ntrainerRoadId=123", LocalDateTime.of(2026, 11, 23, 18, 30),
+            "WORKOUT", "Ride", paired_activity_id = 7,
+        )))
+        val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
+        val source = trainerRoadWorkout("Workout")
+        val target = source.copy(details = source.details.copy(externalData = source.details.externalData.withIntervals("42")))
+
+        assertThrows(PlatformException::class.java) { repository.updateSyncedWorkout(sourceForWrite(source), target) }
+        assertThrows(PlatformException::class.java) { repository.deleteSyncedWorkout(target) }
+        assertTrue(api.updatedRequests.isEmpty())
+        assertTrue(api.deletedEventIds.isEmpty())
+    }
+
+    @Test
+    fun `preserves existing Intervals steps when the source has no structure`() {
+        val event = objectMapper.readValue(
+            """{"id":42,"name":"Workout","description":"//////////\ntrainerRoadId=123",
+               "start_date_local":"2026-11-23T18:30:00","category":"WORKOUT","type":"Ride",
+               "workout_doc":{"target":"POWER","steps":[{"duration":60}]}}""",
+            IntervalsEventDTO::class.java,
+        )
+        val identity = IntervalsEventIdentityDTO(
+            42, "Workout", event.description, event.start_date_local, "WORKOUT", "Ride",
+        )
+        val api = RecordingClient(events = listOf(identity), resolvedEvents = listOf(event))
+        val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
+        val source = sourceForWrite(trainerRoadWorkout("Changed"))
+        val date = requireNotNull(source.date)
+        val target = repository.getWorkoutsForReconciliation(date, date).single()
+
+        assertThrows(PlatformException::class.java) { repository.updateSyncedWorkout(source, target) }
+        assertTrue(api.updatedRequests.isEmpty())
     }
 
     @Test
@@ -505,6 +748,28 @@ class IntervalsWorkoutRepositoryTest {
         assertThrows(PlatformException::class.java) {
             repository.saveTrainerRoadWorkoutsToCalendar(listOf(valid, invalid))
         }
+        assertTrue(api.createdRequests.isEmpty())
+    }
+
+    @Test
+    fun `invalid TrainingPeaks workout prevents preview and all Intervals batch writes`() {
+        val api = RecordingClient(events = emptyList())
+        val repository = IntervalsWorkoutRepository(api, intervalsConfigurationRepository)
+        val day = LocalDate.of(2026, 11, 23)
+        val valid = Workout(WorkoutDetails(TrainingType.BIKE, "Valid", "Notes", null, null,
+            ExternalData.empty().withTrainingPeaks("1")), day, null)
+        val invalid = valid.copy(details = valid.details.copy(name = "Invalid",
+            description = "//////////\ntrainingPeaksId=999", externalData = ExternalData.empty().withTrainingPeaks("2")))
+        val source = mock(WorkoutRepository::class.java)
+        `when`(source.platform()).thenReturn(Platform.TRAINING_PEAKS)
+        `when`(source.getWorkoutsForReconciliation(day, day)).thenReturn(listOf(valid, invalid))
+        val service = WorkoutService(listOf(source, repository), emptyList())
+        val request = CopyFromCalendarToCalendarRequest(day, day, listOf(TrainingType.BIKE), true,
+            Platform.TRAINING_PEAKS, Platform.INTERVALS, trainerRoadSyncMode = TrainerRoadSyncMode.ADD_MISSING)
+
+        assertThrows(PlatformException::class.java) { service.previewTrainerRoadSync(request) }
+        assertThrows(PlatformException::class.java) { service.copyWorkoutsC2C(request) }
+        assertThrows(PlatformException::class.java) { repository.saveSyncedWorkouts(Platform.TRAINING_PEAKS, listOf(valid, invalid)) }
         assertTrue(api.createdRequests.isEmpty())
     }
 
@@ -627,7 +892,11 @@ class IntervalsWorkoutRepositoryTest {
         private val failDelete: Boolean = false,
         private val confirmUpdate: Boolean = true,
         private val confirmCreate: Boolean = true,
-        private val events: List<IntervalsEventIdentityDTO> = emptyList(),
+        private val events: List<IntervalsEventIdentityDTO> = listOf(IntervalsEventIdentityDTO(
+            42, "Workout", "//////////\ntrainerRoadId=123", LocalDateTime.of(2026, 11, 23, 18, 30),
+            "WORKOUT", "Ride",
+        )),
+        private val resolvedEvents: List<IntervalsEventDTO>? = null,
     ) :
         IntervalsApiClient by mock(IntervalsApiClient::class.java) {
         val deletedEventIds = mutableListOf<String>()
@@ -636,6 +905,14 @@ class IntervalsWorkoutRepositoryTest {
         val workoutBatches = mutableListOf<List<CreateWorkoutRequestDTO>>()
 
         override fun getEventsForReconciliation(athleteId: String, startDate: String, endDate: String) = events
+
+        override fun getEvents(
+            athleteId: String, startDate: String, endDate: String,
+            powerRange: Float, hrRange: Float, paceRange: Float,
+        ): List<IntervalsEventDTO> = resolvedEvents ?: events.map {
+            IntervalsEventDTO(it.id, it.name, it.description, it.start_date_local, it.category, it.type,
+                it.moving_time, it.icu_training_load, null, it.paired_activity_id)
+        }
 
         override fun createWorkouts(athleteId: String, requests: List<CreateWorkoutRequestDTO>) {
             workoutBatches.add(requests)

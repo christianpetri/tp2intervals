@@ -8,6 +8,38 @@
   margin-bottom: 12px;
 }
 
+.sync-help {
+  margin-bottom: 12px;
+}
+
+.sync-help summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.sync-path-table-container {
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+
+.sync-path-table {
+  border-collapse: collapse;
+  font-size: 0.9em;
+  text-align: left;
+}
+
+.sync-path-table caption {
+  text-align: left;
+  font-weight: 600;
+}
+
+.sync-path-table th,
+.sync-path-table td {
+  border: 1px solid #ccc;
+  padding: 8px;
+  vertical-align: top;
+}
+
 .sync-mode-options {
   display: flex;
   flex-direction: column;

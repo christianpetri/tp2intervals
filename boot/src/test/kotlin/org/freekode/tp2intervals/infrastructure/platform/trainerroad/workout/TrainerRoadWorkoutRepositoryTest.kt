@@ -3,28 +3,26 @@ package org.freekode.tp2intervals.infrastructure.platform.trainerroad.workout
 import config.mock.ObjectMapperFactory
 import config.mock.TrainerRoadApiClientMock
 import org.freekode.tp2intervals.domain.ExternalData
-import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.domain.TrainingType
 import org.freekode.tp2intervals.domain.workout.structure.SingleStep
 import org.freekode.tp2intervals.domain.workout.structure.WorkoutStructure
-import org.freekode.tp2intervals.infrastructure.platform.trainerroad.TrainerRoadApiClientService
+import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.TrainerRoadApiClient
+import org.freekode.tp2intervals.infrastructure.platform.trainerroad.TrainerRoadApiClientService
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.TrainerRoadCalendarTimelineDTO
-import org.freekode.tp2intervals.infrastructure.platform.trainerroad.workout.TRWorkoutResponseDTO
-import org.freekode.tp2intervals.infrastructure.platform.trainerroad.workout.TrainerRoadWorkoutMapper
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration.TrainerRoadConfiguration
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration.TrainerRoadConfigurationRepository
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.member.TRUsernameRepository
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import org.springframework.util.ResourceUtils
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.LocalDateTime
+import java.time.LocalTime
 
 class TrainerRoadWorkoutRepositoryTest {
     private val objectMapper = ObjectMapperFactory.objectMapper()
@@ -395,14 +393,21 @@ class TrainerRoadWorkoutRepositoryTest {
             TRWorkoutResponseDTO::class.java,
         )
 
-        val workout = TrainerRoadWorkoutMapper().toWorkout(dto, true)
-        val step = workout.structure!!.steps.single() as SingleStep
-        assertEquals(90, step.target.start)
-        assertEquals(94, step.target.end)
+        val complete = TRWorkoutResponseDTO(TRWorkoutResponseDTO.TRWorkout(
+            dto.workout.details,
+            dto.workout.intervalData,
+            (720 until 1920).map { tick ->
+                TRWorkoutResponseDTO.WorkoutDataDTO(tick.toDouble(), if (tick < 1320) 90.0 else 94.0)
+            },
+        ))
+        val steps = TrainerRoadWorkoutMapper().toWorkout(complete, true).structure!!.steps
+        assertEquals(2, steps.size)
+        assertEquals(90, (steps.first() as SingleStep).target.start)
+        assertEquals(94, (steps.last() as SingleStep).target.start)
     }
 
     @Test
-    fun `uses interval targets when workout samples belong to another interval`() {
+    fun `rejects incomplete workout samples instead of inventing a profile`() {
         val dto = objectMapper.readValue(
             """
             {
@@ -436,16 +441,10 @@ class TrainerRoadWorkoutRepositoryTest {
             TRWorkoutResponseDTO::class.java,
         )
 
-        val steps = TrainerRoadWorkoutMapper().toWorkout(dto, true).structure!!.steps
-        val warmup = steps[0] as SingleStep
-        val partial = steps[1] as SingleStep
-        val work = steps[2] as SingleStep
-        assertEquals(50, warmup.target.start)
-        assertEquals(55, warmup.target.end)
-        assertEquals(62, partial.target.start)
-        assertEquals(65, partial.target.end)
-        assertEquals(90, work.target.start)
-        assertEquals(94, work.target.end)
+        val error = assertThrows(PlatformException::class.java) {
+            TrainerRoadWorkoutMapper().toWorkout(dto, true)
+        }
+        assertTrue(error.message!!.contains("missing power samples"))
     }
 
     @Test

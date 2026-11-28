@@ -7,10 +7,15 @@ import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.structure.*
 import org.freekode.tp2intervals.infrastructure.PlatformException
+import org.slf4j.LoggerFactory
 import java.time.Duration
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 class TrainerRoadWorkoutMapper {
+    private val log = LoggerFactory.getLogger(javaClass)
+
     fun toWorkout(trWorkoutResponseDTO: TRWorkoutResponseDTO, removeHtmlTags: Boolean): Workout {
         val trWorkout: TRWorkoutResponseDTO.TRWorkout = trWorkoutResponseDTO.workout
         val steps = convertSteps(trWorkout.intervalData, trWorkout.workoutData)
@@ -38,21 +43,30 @@ class TrainerRoadWorkoutMapper {
         workoutData: List<TRWorkoutResponseDTO.WorkoutDataDTO>,
     ): List<WorkoutStep> {
         val steps = mutableListOf<WorkoutStep>()
+        val samples = workoutData.associateBy { it.tick }
+        if (samples.size != workoutData.size) {
+            throw PlatformException(Platform.TRAINER_ROAD, "TrainerRoad workout has duplicate power sample times")
+        }
+        if (workoutData.isEmpty() && intervals.any { it.name != "Workout" }) {
+            log.warn("TrainerRoad workout has no power samples; interval targets cannot preserve the original power profile")
+        }
 
         for (interval in intervals) {
             if (interval.name == "Workout") {
                 continue
             }
+            if (workoutData.isNotEmpty()) {
+                steps.addAll(convertSampledInterval(interval, samples))
+                continue
+            }
             val stepLength = StepLength.seconds((interval.end - interval.start).toLong())
-            val ftpPercent = targetAtTick(workoutData, interval.start)
-                ?: interval.startTarget?.firstOrNull()?.roundToInt()
+            val ftpPercent = interval.startTarget?.firstOrNull()?.roundToInt()
                 ?: interval.startTargetPowerPercent?.toInt()
                 ?: throw PlatformException(
                     Platform.TRAINER_ROAD,
                     "TrainerRoad interval '${interval.name}' has no power target; cannot copy workout",
                 )
-            val ftpEndPercent = targetAtTick(workoutData, interval.end - 1)
-                ?: interval.startTarget?.getOrNull(1)?.roundToInt()
+            val ftpEndPercent = interval.startTarget?.getOrNull(1)?.roundToInt()
                 ?: interval.endTargetPowerPercent?.toInt()
                 ?: ftpPercent
 
@@ -65,11 +79,50 @@ class TrainerRoadWorkoutMapper {
         return steps
     }
 
-    private fun targetAtTick(
-        workoutData: List<TRWorkoutResponseDTO.WorkoutDataDTO>,
-        tick: Double,
-    ): Int? {
-        return workoutData.firstOrNull { it.tick == tick }?.ftpPercent?.toInt()
+    private fun convertSampledInterval(
+        interval: TRWorkoutResponseDTO.IntervalsDataDTO,
+        samples: Map<Double, TRWorkoutResponseDTO.WorkoutDataDTO>,
+    ): List<SingleStep> {
+        val start = interval.start.toLong()
+        val end = interval.end.toLong()
+        if (!interval.start.isFinite() || !interval.end.isFinite() ||
+            start.toDouble() != interval.start || end.toDouble() != interval.end || end <= start) {
+            throw PlatformException(Platform.TRAINER_ROAD, "TrainerRoad interval '${interval.name}' has an invalid duration")
+        }
+        val name = if (interval.name == "Fake") "Step" else interval.name
+        val steps = mutableListOf<SingleStep>()
+        var segmentStart = start
+        var minimum = Double.POSITIVE_INFINITY
+        var maximum = Double.NEGATIVE_INFINITY
+
+        fun addSegment(endTick: Long) {
+            val target = ((minimum + maximum) / 2).roundToInt()
+            steps.add(SingleStep(name, StepLength.seconds(endTick - segmentStart), StepTarget(target, target), null, false))
+        }
+
+        for (tick in start until end) {
+            val value = samples[tick.toDouble()]?.ftpPercent
+                ?: throw PlatformException(
+                    Platform.TRAINER_ROAD,
+                    "TrainerRoad interval '${interval.name}' is missing power samples; cannot preserve its profile",
+                )
+            if (!value.isFinite() || value < 0 || value > Int.MAX_VALUE - 1.0) {
+                throw PlatformException(Platform.TRAINER_ROAD, "TrainerRoad interval '${interval.name}' has an invalid power sample")
+            }
+            val nextMin = minOf(minimum, value)
+            val nextMax = maxOf(maximum, value)
+            if (ceil(nextMax - 1.0) > floor(nextMin + 1.0)) {
+                addSegment(tick)
+                segmentStart = tick
+                minimum = value
+                maximum = value
+            } else {
+                minimum = nextMin
+                maximum = nextMax
+            }
+        }
+        addSegment(end)
+        return steps
     }
 
     private fun getDescription(details: TrainerRoadWorkoutDetailsDTO, removeHtmlTags: Boolean): String {

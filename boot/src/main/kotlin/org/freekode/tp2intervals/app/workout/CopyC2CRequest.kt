@@ -28,9 +28,11 @@ data class SyncPlanAction(
     val action: SyncAction,
     val date: LocalDate,
     val name: String,
-    val trainerRoadId: String,
+    val trainerRoadId: String?,
     val intervalsId: String?,
     val trainingPeaksId: String? = null,
+    val sourcePlatform: Platform? = null,
+    val sourceId: String? = null,
 )
 
 enum class SyncAction {

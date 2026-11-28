@@ -15,6 +15,12 @@ spring:
         config:
           default:
             loggerLevel: none
+          IntervalsApiClient:
+            loggerLevel: full
+          TrainingPeaksReconciliationApiClient:
+            loggerLevel: full
+          TrainerRoadApiClient:
+            loggerLevel: full
   jackson:
     default-property-inclusion: non_null
     time-zone: UTC

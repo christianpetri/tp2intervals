@@ -42,10 +42,9 @@ class ToIntervalsWorkoutConverterTest {
         val converter = ToIntervalsWorkoutConverter()
         val library = LibraryContainer("Library", date, false, 0, ExternalData.empty().withIntervals("1"))
 
-        for (description in listOf(
-            converter.createEventRequestDTO(source).description,
-            requireNotNull(converter.createWorkoutRequestDTO(library, source).description),
-        )) {
+        val eventDescription = converter.createEventRequestDTO(source).description
+        val libraryDescription = requireNotNull(converter.createWorkoutRequestDTO(library, source).description)
+        for (description in listOf(eventDescription, libraryDescription)) {
             assertEquals(1, "//////////".toRegex().findAll(description).count())
             assertTrue(description.contains("Warmup"))
             assertTrue(description.contains("Additional notes"))
@@ -53,9 +52,13 @@ class ToIntervalsWorkoutConverterTest {
             val ids = ExternalData.empty().fromSimpleString(description)
             assertEquals("456", ids.trainingPeaksId)
             assertEquals("123", ids.trainerRoadId)
-            assertEquals("789", ids.intervalsId)
             assertTrue(ids.hasClearTrainerRoadId(description))
         }
+        assertEquals(null, ExternalData.empty().fromSimpleString(eventDescription).intervalsId)
+        assertEquals("789", ExternalData.empty().fromSimpleString(libraryDescription).intervalsId)
+        assertTrue(eventDescription.endsWith("\n\n//////////\ntrainingPeaksId=456\ntrainerRoadId=123"))
+        val copiedData = ExternalData.empty().withIntervals("900").fromSimpleString(eventDescription)
+        assertTrue(copiedData.descriptionWithoutMetadata(eventDescription) != null)
     }
 
     @Test
@@ -75,6 +78,18 @@ class ToIntervalsWorkoutConverterTest {
             it.copy(details = it.details.copy(
                 description = "//////////\ntrainerRoadId=123\ntrainingPeaksId=456\ntrainingPeaksId=789",
                 externalData = ExternalData.empty().withTrainerRoad("123").withTrainingPeaks("456"),
+            ))
+        }
+
+        assertThrows(PlatformException::class.java) { ToIntervalsWorkoutConverter().createEventRequestDTO(source) }
+    }
+
+    @Test
+    fun `conflicting destination ID is rejected before it can be omitted`() {
+        val source = workout(null).let {
+            it.copy(details = it.details.copy(
+                description = "//////////\nintervalsId=old\ntrainingPeaksId=456",
+                externalData = ExternalData.empty().withIntervals("current").withTrainingPeaks("456"),
             ))
         }
 

@@ -68,6 +68,36 @@ class TrainingPeaksWorkoutRepository(
     }
 
     @CatchFeignException(platform = Platform.TRAINING_PEAKS)
+    override fun saveSyncedWorkouts(sourcePlatform: Platform, workouts: List<Workout>) {
+        if (sourcePlatform == Platform.TRAINER_ROAD) {
+            saveTrainerRoadWorkoutsToCalendar(workouts)
+            return
+        }
+        if (workouts.any { it.date == null || it.details.externalData.idFor(sourcePlatform).isNullOrBlank() }) {
+            throw PlatformException(sourcePlatform, "Cannot save a workout without a source ID and date")
+        }
+        val userId = trainingPeaksUserRepository.getUser().userId
+        val requests = workouts.map { createRequest(userId, it, sourcePlatform) }
+        requests.forEach { request ->
+            val result = reconciliationApiClient.createWorkout(userId, request)
+            if ((result.path("workoutId").asText().toLongOrNull() ?: 0) <= 0) {
+                throw PlatformException(Platform.TRAINING_PEAKS, "TrainingPeaks did not confirm the workout ID; check the calendar before retrying")
+            }
+        }
+    }
+
+    override fun validateSyncedWorkouts(sourcePlatform: Platform, workouts: List<Workout>) {
+        workouts.forEach { createRequest("", it, sourcePlatform) }
+    }
+
+    @CatchFeignException(platform = Platform.TRAINING_PEAKS)
+    override fun validateSyncedUpdates(sourcePlatform: Platform, updates: List<Pair<Workout, Workout>>) {
+        if (updates.isEmpty()) return
+        val userId = trainingPeaksUserRepository.getUser().userId
+        updates.forEach { (source, target) -> validateSyncedUpdate(userId, source, target, sourcePlatform) }
+    }
+
+    @CatchFeignException(platform = Platform.TRAINING_PEAKS)
     override fun getWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> {
         val userId = trainingPeaksUserRepository.getUser().userId
         return reconciliationApiClient.getWorkouts(userId, startDate.toString(), endDate.toString())
@@ -75,35 +105,56 @@ class TrainingPeaksWorkoutRepository(
     }
 
     override fun hasExplicitTrainerRoadId(workout: Workout): Boolean =
+        hasExplicitSyncId(workout, Platform.TRAINER_ROAD)
+
+    override fun hasExplicitSyncId(workout: Workout, sourcePlatform: Platform): Boolean =
         !workout.protectedFromTrainerRoadSync &&
-            workout.details.externalData.hasClearTrainerRoadId(workout.details.description)
+            (if (sourcePlatform == Platform.TRAINER_ROAD) {
+                workout.details.externalData.hasClearTrainerRoadId(workout.details.description)
+            } else {
+                workout.details.externalData.hasClearId(sourcePlatform, workout.details.description)
+            }) &&
+            !ExternalData.hasAmbiguousMetadata(workout.details.description)
 
     override fun isTrainerRoadWorkoutUpToDate(source: Workout, target: Workout): Boolean {
-        val expected = createRequest(trainingPeaksUserRepository.getUser().userId, source)
+        return isSyncedWorkoutUpToDate(source, target, Platform.TRAINER_ROAD)
+    }
+
+    override fun isSyncedWorkoutUpToDate(source: Workout, target: Workout, sourcePlatform: Platform): Boolean {
+        if (source.date != target.date ||
+            source.details.externalData.idFor(sourcePlatform) != target.details.externalData.idFor(sourcePlatform) ||
+            !hasExplicitSyncId(target, sourcePlatform)) return false
+        val expected = createRequest(
+            trainingPeaksUserRepository.getUser().userId,
+            preserveIntervalsIdentity(source, target, sourcePlatform),
+            sourcePlatform,
+        )
         val targetStructure = target.structure?.let { ToTPStructureConverter.toStructureString(objectMapper, it) }
-        return source.date == target.date &&
-            expected.title == target.details.name &&
+        return expected.title == target.details.name &&
             expected.workoutTypeValueId == TPTrainingTypeMapper.getByType(target.details.type) &&
-            expected.description == target.details.description &&
+            normalizeDescription(expected.description) == normalizeDescription(target.details.description) &&
             source.details.duration?.toMinutes() == target.details.duration?.toMinutes() &&
             expected.tssPlanned == target.details.load &&
             (source.startTime == null || source.startTime == target.startTime) &&
             expected.structure == targetStructure
     }
 
+    private fun normalizeDescription(description: String?): String =
+        description.orEmpty().replace("\r\n", "\n").replace("\r", "\n")
+            .lines().joinToString("\n") { it.trim() }.trim()
+            .replace(Regex("\n{3,}"), "\n\n")
+
     @CatchFeignException(platform = Platform.TRAINING_PEAKS)
     override fun updateSyncedWorkout(source: Workout, target: Workout) {
+        updateSyncedWorkout(source, target, Platform.TRAINER_ROAD)
+    }
+
+    @CatchFeignException(platform = Platform.TRAINING_PEAKS)
+    override fun updateSyncedWorkout(source: Workout, target: Workout, sourcePlatform: Platform) {
         val userId = trainingPeaksUserRepository.getUser().userId
-        val id = target.details.externalData.trainingPeaksId
-            ?: throw PlatformException(Platform.TRAINING_PEAKS, "Cannot update a workout without a TrainingPeaks ID")
-        val current = reconciliationApiClient.getWorkout(userId, id)
-        val fresh = toReconciliationWorkout(current)
-        if (!hasExplicitTrainerRoadId(fresh) || fresh.date != source.date ||
-            fresh.details.externalData.trainerRoadId != source.details.externalData.trainerRoadId ||
-            fresh.details.externalData.trainingPeaksId != id) {
-            throw PlatformException(Platform.TRAINING_PEAKS, "The workout changed or was completed; preview again before syncing")
-        }
-        val fields = objectMapper.valueToTree<ObjectNode>(createRequest(userId, source))
+        val (current, request) = validateSyncedUpdate(userId, source, target, sourcePlatform)
+        val id = requireNotNull(target.details.externalData.trainingPeaksId)
+        val fields = objectMapper.valueToTree<ObjectNode>(request)
         listOf("title", "workoutTypeValueId", "description", "totalTimePlanned", "tssPlanned", "structure").forEach { field ->
             current.set<com.fasterxml.jackson.databind.JsonNode>(field, fields.get(field) ?: objectMapper.nullNode())
         }
@@ -116,14 +167,57 @@ class TrainingPeaksWorkoutRepository(
         }
     }
 
+    private fun validateSyncedUpdate(
+        userId: String, source: Workout, target: Workout, sourcePlatform: Platform,
+    ): Pair<ObjectNode, CreateTPWorkoutRequestDTO> {
+        val id = target.details.externalData.trainingPeaksId
+            ?: throw PlatformException(Platform.TRAINING_PEAKS, "Cannot update a workout without a TrainingPeaks ID")
+        val sourceId = source.details.externalData.idFor(sourcePlatform)
+        val current = reconciliationApiClient.getWorkout(userId, id)
+        val fresh = toReconciliationWorkout(current)
+        if (sourceId.isNullOrBlank() || !hasExplicitSyncId(fresh, sourcePlatform) || fresh.date != source.date ||
+            fresh.details.externalData.idFor(sourcePlatform) != sourceId ||
+            fresh.details.externalData.trainingPeaksId != id) {
+            throw PlatformException(Platform.TRAINING_PEAKS, "The workout changed or was completed; preview again before syncing")
+        }
+        if (source.structure == null && fresh.structure != null) {
+            throw PlatformException(
+                Platform.TRAINING_PEAKS,
+                "The source workout has no convertible structure; existing TrainingPeaks steps were preserved",
+            )
+        }
+        val workout = preserveIntervalsIdentity(source, fresh, sourcePlatform)
+        return current to createRequest(userId, workout, sourcePlatform)
+    }
+
+    private fun preserveIntervalsIdentity(source: Workout, target: Workout, sourcePlatform: Platform): Workout {
+        if (sourcePlatform != Platform.TRAINER_ROAD) return source
+        val targetData = target.details.externalData
+        val intervalsId = targetData.intervalsId ?: return source
+        val sourceId = source.details.externalData.intervalsId
+        if (!targetData.hasClearId(Platform.INTERVALS, target.details.description) ||
+            (sourceId != null && sourceId != intervalsId)) {
+            throw PlatformException(Platform.TRAINING_PEAKS, "The workout has a conflicting or unclear Intervals.icu ID; review it before syncing")
+        }
+        return source.copy(details = source.details.copy(
+            externalData = source.details.externalData.withIntervals(intervalsId),
+        ))
+    }
+
     @CatchFeignException(platform = Platform.TRAINING_PEAKS)
     override fun deleteSyncedWorkout(workout: Workout) {
+        deleteSyncedWorkout(workout, Platform.TRAINER_ROAD)
+    }
+
+    @CatchFeignException(platform = Platform.TRAINING_PEAKS)
+    override fun deleteSyncedWorkout(workout: Workout, sourcePlatform: Platform) {
         val userId = trainingPeaksUserRepository.getUser().userId
         val id = workout.details.externalData.trainingPeaksId
             ?: throw PlatformException(Platform.TRAINING_PEAKS, "Cannot delete a workout without a TrainingPeaks ID")
         val fresh = toReconciliationWorkout(reconciliationApiClient.getWorkout(userId, id))
-        if (!hasExplicitTrainerRoadId(fresh) || fresh.date != workout.date ||
-            fresh.details.externalData.trainerRoadId != workout.details.externalData.trainerRoadId ||
+        val sourceId = workout.details.externalData.idFor(sourcePlatform)
+        if (sourceId.isNullOrBlank() || !hasExplicitSyncId(fresh, sourcePlatform) || fresh.date != workout.date ||
+            fresh.details.externalData.idFor(sourcePlatform) != sourceId ||
             fresh.details.externalData.trainingPeaksId != id) {
             throw PlatformException(Platform.TRAINING_PEAKS, "The workout changed or was completed; preview again before syncing")
         }
@@ -170,21 +264,48 @@ class TrainingPeaksWorkoutRepository(
         )
     }
 
-    private fun createRequest(userId: String, workout: Workout): CreateTPWorkoutRequestDTO {
+    private fun createRequest(
+        userId: String,
+        workout: Workout,
+        sourcePlatform: Platform = Platform.TRAINER_ROAD,
+    ): CreateTPWorkoutRequestDTO {
         val structure = workout.structure?.let { ToTPStructureConverter.toStructureString(objectMapper, it) }
+        val descriptionWithoutMarker = descriptionWithoutExternalDataMarker(workout)
+        val externalData = workout.details.externalData.copy(trainingPeaksId = null)
         return CreateTPWorkoutRequestDTO.planWorkout(userId, workout, structure).apply {
             description = listOfNotNull(
-                workout.details.description?.takeIf { it.isNotBlank() },
-                workout.details.externalData.toSimpleString(),
+                descriptionWithoutMarker.takeIf { it.isNotBlank() },
+                externalData.toSimpleString(),
             ).joinToString("\n\n")
-            if (!workout.details.externalData.hasClearTrainerRoadId(description)) {
-                throw PlatformException(Platform.TRAINING_PEAKS, "Cannot sync a workout whose description conflicts with the TrainerRoad ID marker")
+            val requestDescription = description.orEmpty()
+            val markerIsClear = hasClearPlatformId(externalData, sourcePlatform, requestDescription)
+            val metadataIsClear = listOf(Platform.TRAINING_PEAKS, Platform.INTERVALS, Platform.TRAINER_ROAD).all { platform ->
+                val id = externalData.idFor(platform)
+                val describedIds = ExternalData.idsInDescription(platform, requestDescription)
+                (id == null && describedIds.isEmpty()) ||
+                    (id != null && describedIds == setOf(id) && hasClearPlatformId(externalData, platform, requestDescription))
+            }
+            if (!markerIsClear || !metadataIsClear) {
+                throw PlatformException(Platform.TRAINING_PEAKS, "Cannot sync a workout whose description conflicts with the ${sourcePlatform.title} ID marker")
             }
             startTimePlanned = workout.startTime?.let {
                 requireNotNull(workout.date).atTime(it).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)
             }
         }
     }
+
+    private fun descriptionWithoutExternalDataMarker(workout: Workout): String {
+        val description = workout.details.description.orEmpty()
+        return workout.details.externalData.descriptionWithoutMetadata(description)
+            ?: throw PlatformException(Platform.TRAINING_PEAKS, "Cannot sync a workout with malformed or conflicting external ID markers")
+    }
+
+    private fun hasClearPlatformId(externalData: ExternalData, platform: Platform, description: String): Boolean =
+        if (platform == Platform.TRAINER_ROAD) {
+            externalData.hasClearTrainerRoadId(description)
+        } else {
+            externalData.hasClearId(platform, description)
+        }
 
     @Cacheable(key = "#libraryContainer.externalData.trainingPeaksId")
     override fun getWorkoutsFromLibrary(libraryContainer: LibraryContainer): List<Workout> {

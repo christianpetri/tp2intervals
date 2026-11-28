@@ -1,6 +1,6 @@
-import {Component, Input, OnDestroy, OnInit} from '@angular/core';
+import {Component, Inject, Input, OnDestroy, OnInit} from '@angular/core';
 import {HttpErrorResponse} from '@angular/common/http';
-import {FormBuilder, FormGroup, FormsModule, ReactiveFormsModule, Validators} from "@angular/forms";
+import {FormBuilder, FormControl, FormGroup, FormsModule, ReactiveFormsModule, Validators} from "@angular/forms";
 import {MatButtonModule} from "@angular/material/button";
 import {MatFormFieldModule} from "@angular/material/form-field";
 import {MatInputModule} from "@angular/material/input";
@@ -11,18 +11,57 @@ import {MatSnackBarModule} from "@angular/material/snack-bar";
 import {MatSelectModule} from "@angular/material/select";
 import {MatCheckboxModule} from "@angular/material/checkbox";
 import {MatRadioModule} from "@angular/material/radio";
-import {MatDialog} from "@angular/material/dialog";
+import {MAT_DIALOG_DATA, MatDialog, MatDialogActions, MatDialogClose, MatDialogContent, MatDialogTitle} from "@angular/material/dialog";
 import {Platform} from "infrastructure/platform";
 import {formatDate} from "utils/date-formatter";
 import {MatDividerModule} from "@angular/material/divider";
 import {DatePipe, NgIf} from "@angular/common";
 import {ConfigurationClient} from "infrastructure/client/configuration.client";
-import {catchError, EMPTY, filter, finalize, Subscription, switchMap, tap, throwError, timer} from "rxjs";
+import {catchError, EMPTY, filter, finalize, of, Subscription, switchMap, tap, throwError, timer} from "rxjs";
 import {WorkoutClient} from "infrastructure/client/workout.client";
 import {NotificationService} from "infrastructure/notification.service";
 import {MatTooltipModule} from "@angular/material/tooltip";
 import {TrainingTypes} from "infrastructure/training-types";
 import {describeSkippedWorkout, MatchedSyncWorkout, SyncPreviewDialogComponent} from "./sync-preview-dialog.component";
+
+interface CalendarDirection {
+  sourcePlatform: string;
+  targetPlatform: string;
+}
+
+interface ScheduleConflict {
+  id: number;
+  message: string;
+}
+
+@Component({
+  selector: 'schedule-conflict-dialog',
+  standalone: true,
+  imports: [MatDialogTitle, MatDialogContent, MatDialogActions, MatDialogClose, MatButtonModule],
+  template: `
+    <h2 mat-dialog-title>Not recommended: overlapping sync paths</h2>
+    <mat-dialog-content>
+      <p>You are scheduling {{platformTitle(data.direction.sourcePlatform)}} → {{platformTitle(data.direction.targetPlatform)}}.</p>
+      <ul>
+        @for (conflict of data.conflicts; track conflict.id) {
+          <li>{{conflict.message}}</li>
+        }
+      </ul>
+      <p>These jobs may create duplicates or conflicting changes. Mirror can update or remove workouts. Choose one sync path per workout.</p>
+    </mat-dialog-content>
+    <mat-dialog-actions align="end">
+      <button mat-button [mat-dialog-close]="false" cdkFocusInitial>Cancel</button>
+      <button mat-raised-button color="primary" [mat-dialog-close]="true">Schedule anyway</button>
+    </mat-dialog-actions>
+  `,
+})
+export class ScheduleConflictDialogComponent {
+  constructor(@Inject(MAT_DIALOG_DATA) public data: {direction: CalendarDirection, conflicts: ScheduleConflict[]}) {}
+
+  platformTitle(platform: string): string {
+    return Platform.getTitle(platform) ?? platform
+  }
+}
 
 @Component({
   selector: 'copy-calendar-to-calendar',
@@ -67,6 +106,13 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   @Input() inProgress = false
 
   formGroup: FormGroup
+  scheduleIntervalPreset = new FormControl('3', {nonNullable: true})
+  customIntervalHours = new FormControl<number | null>(0, [
+    Validators.required, Validators.min(0), Validators.max(24), Validators.pattern(/^\d+$/),
+  ])
+  customIntervalMinutes = new FormControl<number | null>(3, [
+    Validators.required, Validators.min(0), Validators.max(59), Validators.pattern(/^\d+$/),
+  ])
   platformsInfo: any
   scheduleRequests: any[] = []
   private schedulePoll?: Subscription
@@ -85,6 +131,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
       this.platformsInfo = value
     })
     this.formGroup = this.getFormGroup();
+    this.setDefaultScheduleInterval()
     if (this.isReconciliationSupported(this.formGroup.value.direction)) {
       this.applyHorizon();
     }
@@ -116,6 +163,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   }
 
   scheduleToday() {
+    if (this.isScheduleIntervalInvalid()) return
     let startDate = null
     let endDate = null
     let direction = this.formGroup.value.direction
@@ -125,8 +173,31 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     let trainerRoadSyncMode = this.isReconciliationSupported(direction) ? this.formGroup.value.trainerRoadSyncMode : null
     let allowStaleRemoval = trainerRoadSyncMode === 'MIRROR' && this.formGroup.value.allowStaleRemoval
 
+    const intervalMinutes = this.scheduleIntervalPreset.value === 'custom'
+      ? this.customIntervalTotalMinutes()
+      : Number(this.scheduleIntervalPreset.value)
+    if (intervalMinutes === null) return
     this.inProgress = true
-    this.workoutClient.scheduleCopyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction).pipe(
+    this.loadScheduleRequests().pipe(
+      switchMap(() => {
+        if (this.hasOverlappingSchedule(direction, trainingTypes)) return EMPTY
+        const conflicts = this.scheduleConflicts(direction)
+        if (!conflicts.length) return of(true)
+        return this.dialog.open(ScheduleConflictDialogComponent, {data: {direction, conflicts}}).afterClosed().pipe(
+          filter(confirmed => confirmed === true),
+          switchMap(() => this.loadScheduleRequests()),
+          switchMap(() => {
+            if (this.hasOverlappingSchedule(direction, trainingTypes)) return EMPTY
+            const confirmedIds = new Set(conflicts.map(conflict => conflict.id))
+            if (this.scheduleConflicts(direction).some(conflict => !confirmedIds.has(conflict.id))) {
+              this.notificationService.error('Scheduled jobs changed while confirming. Please review and try again.')
+              return EMPTY
+            }
+            return of(true)
+          }),
+        )
+      }),
+      switchMap(() => this.workoutClient.scheduleCopyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, intervalMinutes)),
       tap(() => this.notificationService.success('Scheduled sync job')),
       switchMap(() => this.loadScheduleRequests().pipe(
         catchError(() => {
@@ -136,6 +207,60 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
       )),
       finalize(() => this.inProgress = false)
     ).subscribe()
+  }
+
+  private hasOverlappingSchedule(direction: CalendarDirection, types: string[]): boolean {
+    const overlapping = new Set<string>()
+    for (const {request} of this.scheduleRequests) {
+      if (request.sourcePlatform === direction.sourcePlatform && request.targetPlatform === direction.targetPlatform) {
+        for (const type of request.types) {
+          if (types.includes(type)) overlapping.add(type)
+        }
+      }
+    }
+    if (!overlapping.size) return false
+    const names = this.mapTrainingTypesToTitles([...overlapping]).join(', ')
+    this.notificationService.warning(`Already scheduled: ${names}. To add another job in this direction, please select different workout types or delete the existing job.`)
+    return true
+  }
+
+  private scheduleConflicts(direction: CalendarDirection): ScheduleConflict[] {
+    return this.scheduleRequests.flatMap(({id, request}) => {
+      const reverse = request.sourcePlatform === direction.targetPlatform &&
+        request.targetPlatform === direction.sourcePlatform
+      const sameTarget = request.targetPlatform === direction.targetPlatform &&
+        request.sourcePlatform !== direction.sourcePlatform
+      if (!reverse && !sameTarget) return []
+      const existing = `${this.sourcePlatformTitle(request)} → ${this.targetPlatformTitle(request)}`
+      return [{
+        id,
+        message: reverse
+          ? `${existing} is already scheduled in the opposite direction.`
+          : `${existing} is already scheduled with ${this.sourcePlatformTitle(request)} as its source.`,
+      }]
+    })
+  }
+
+  isScheduleIntervalInvalid(): boolean {
+    if (this.scheduleIntervalPreset.value !== 'custom') return false
+    const total = this.customIntervalTotalMinutes()
+    return this.customIntervalHours.invalid || this.customIntervalMinutes.invalid ||
+      total === null || total < 3 || total > 1440
+  }
+
+  private customIntervalTotalMinutes(): number | null {
+    const hours = this.customIntervalHours.value
+    const minutes = this.customIntervalMinutes.value
+    return hours === null || minutes === null ? null : hours * 60 + minutes
+  }
+
+  formatScheduleInterval(totalMinutes: number): string {
+    const hours = Math.floor(totalMinutes / 60)
+    const minutes = totalMinutes % 60
+    const parts: string[] = []
+    if (hours) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`)
+    if (minutes) parts.push(`${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`)
+    return parts.join(' ')
   }
 
   mapTrainingTypesToTitles(values) {
@@ -158,7 +283,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     const execute = (expectedActions = null, expectedUnidentifiedActivityDates = null) => this.workoutClient.copyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, expectedActions, expectedUnidentifiedActivityDates)
     const sync = trainerRoadSyncMode
       ? this.workoutClient.previewCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction).pipe(
-          switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {...preview, trainerRoadSyncMode}}).afterClosed().pipe(
+          switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform}}).afterClosed().pipe(
             filter(confirmed => confirmed === true),
             switchMap(() => execute(preview.previewActions, preview.unidentifiedActivityDates ?? [])),
           )),
@@ -177,8 +302,31 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   }
 
   isReconciliationSupported(direction: {sourcePlatform: string, targetPlatform: string}): boolean {
-    return direction?.sourcePlatform === Platform.TRAINER_ROAD.key &&
-      [Platform.INTERVALS.key, Platform.TRAINING_PEAKS.key].includes(direction?.targetPlatform)
+    return (direction?.sourcePlatform === Platform.TRAINER_ROAD.key &&
+      [Platform.INTERVALS.key, Platform.TRAINING_PEAKS.key].includes(direction?.targetPlatform)) ||
+      this.isIntervalsTrainingPeaksPair(direction)
+  }
+
+  isIntervalsTrainingPeaksPair(direction: {sourcePlatform: string, targetPlatform: string}): boolean {
+    return [direction?.sourcePlatform, direction?.targetPlatform].includes(Platform.INTERVALS.key) &&
+      [direction?.sourcePlatform, direction?.targetPlatform].includes(Platform.TRAINING_PEAKS.key)
+  }
+
+  isTrainerRoadSource(direction: {sourcePlatform: string}): boolean {
+    return direction?.sourcePlatform === Platform.TRAINER_ROAD.key
+  }
+
+  sourcePlatformTitle(direction: {sourcePlatform: string}): string {
+    return Platform.getTitle(direction?.sourcePlatform) ?? direction?.sourcePlatform ?? ''
+  }
+
+  targetPlatformTitle(direction: {targetPlatform: string}): string {
+    return Platform.getTitle(direction?.targetPlatform) ?? direction?.targetPlatform ?? ''
+  }
+
+  sourceTimePriority(direction: {sourcePlatform: string}): string {
+    const source = this.sourcePlatformTitle(direction)
+    return `${source}${source.endsWith('s') ? "'" : "'s"} time takes priority`
   }
 
   isMirrorBlocked(): boolean {
@@ -197,7 +345,12 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
 
   directionChanged(): void {
     this.formGroup.patchValue({allowStaleRemoval: false})
+    this.setDefaultScheduleInterval()
     if (this.isReconciliationSupported(this.formGroup.value.direction)) this.applyHorizon()
+  }
+
+  private setDefaultScheduleInterval(): void {
+    this.scheduleIntervalPreset.setValue(this.isIntervalsTrainingPeaksPair(this.formGroup.value.direction) ? '60' : '3')
   }
 
   syncModeChanged(): void {

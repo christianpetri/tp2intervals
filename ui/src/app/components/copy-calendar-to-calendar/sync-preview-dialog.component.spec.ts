@@ -85,4 +85,10 @@ describe('SyncPreviewDialogComponent', () => {
     const text = render({...preview, skipped: 1});
     expect(text).toContain('1 entry was skipped. Please review manually.');
   });
+
+  it('explains conflicting TrainerRoad identities', () => {
+    const text = describeSkippedWorkout({date: '2026-11-28', name: 'Workout', sourcePlatform: 'TRAINING_PEAKS',
+      sourceId: '123', intervalsIds: ['456'], reason: 'CONFLICTING_TRAINERROAD_ID'});
+    expect(text).toContain('TrainingPeaks and Intervals.icu have conflicting TrainerRoad IDs');
+  });
 });

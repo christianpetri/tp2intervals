@@ -3,6 +3,8 @@
 *.log*
 boot/src/main/resources/static/
 node_modules
+.playwright-mcp/
+/tmp/
 
 .idea
 .vscode

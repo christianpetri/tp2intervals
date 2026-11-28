@@ -1,30 +1,39 @@
 import {Component, Inject} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogActions, MatDialogClose, MatDialogContent, MatDialogTitle} from '@angular/material/dialog';
 import {MatButtonModule} from '@angular/material/button';
+import {Platform} from 'infrastructure/platform';
 
 export interface SkippedSyncWorkout {
   date: string;
   name: string;
-  trainerRoadId: string;
+  trainerRoadId?: string | null;
+  sourcePlatform?: string | null;
+  sourceId?: string | null;
   intervalsIds: string[];
   trainingPeaksIds?: string[];
-  reason: 'DUPLICATE_TRAINERROAD_ID' | 'DUPLICATE_INTERVALS_ID' | 'PROTECTED_EVENT' | 'UNIDENTIFIED_ACTIVITY';
+  reason: 'DUPLICATE_TRAINERROAD_ID' | 'DUPLICATE_SOURCE_ID' | 'DUPLICATE_INTERVALS_ID' | 'CONFLICTING_TRAINERROAD_ID' | 'PROTECTED_EVENT' | 'UNIDENTIFIED_ACTIVITY';
 }
 
 export interface MatchedSyncWorkout {
   date: string;
   name: string;
-  trainerRoadId: string;
+  trainerRoadId?: string | null;
+  sourcePlatform?: string | null;
+  sourceId?: string | null;
 }
 
 export function describeSkippedWorkout(workout: SkippedSyncWorkout): string {
+  const sourceName = workout.sourcePlatform ? Platform.getTitle(workout.sourcePlatform) : 'TrainerRoad';
+  const sourceId = workout.sourceId ?? workout.trainerRoadId ?? '';
   const reasons: Record<SkippedSyncWorkout['reason'], string> = {
     DUPLICATE_TRAINERROAD_ID: 'duplicate TrainerRoad ID on this day',
+    DUPLICATE_SOURCE_ID: 'duplicate source ID on this day',
     DUPLICATE_INTERVALS_ID: 'multiple destination workouts match this ID',
-    PROTECTED_EVENT: 'destination workout needs review; check its TrainerRoad ID and workout details',
+    CONFLICTING_TRAINERROAD_ID: 'TrainingPeaks and Intervals.icu have conflicting TrainerRoad IDs',
+    PROTECTED_EVENT: `destination workout needs review; check its ${sourceName} ID and workout details`,
     UNIDENTIFIED_ACTIVITY: 'stale removal was paused due to an activity without an ID (older policy)',
   };
-  return `${workout.date}: ${workout.name} (TrainerRoad ID: ${workout.trainerRoadId}) - ${reasons[workout.reason]}`;
+  return `${workout.date}: ${workout.name} (${sourceName} ID: ${sourceId}) - ${reasons[workout.reason]}`;
 }
 
 export interface SyncPreview {
@@ -40,7 +49,8 @@ export interface SyncPreview {
   unidentifiedActivityDates?: string[];
   skippedWorkouts?: SkippedSyncWorkout[];
   matchedWorkouts?: MatchedSyncWorkout[];
-  previewActions: Array<{action: string, date: string, name: string, trainerRoadId: string, intervalsId: string | null}>;
+  sourcePlatform?: string;
+  previewActions: Array<{action: string, date: string, name: string, trainerRoadId?: string | null, sourcePlatform?: string | null, sourceId?: string | null, intervalsId: string | null, trainingPeaksId?: string | null}>;
 }
 
 @Component({
@@ -55,7 +65,7 @@ export interface SyncPreview {
         <p>Add: {{data.copied}} | Update: {{data.updated}} | Remove: {{data.removed}}</p>
         <ul>
           @for (action of data.previewActions; track $index) {
-            <li>{{action.action}}: {{action.date}} - {{action.name}} (TrainerRoad ID {{action.trainerRoadId}})</li>
+            <li>{{action.action}}: {{action.date}} - {{action.name}} ({{syncIdentity(action)}})</li>
           }
         </ul>
       } @else {
@@ -66,7 +76,7 @@ export interface SyncPreview {
         @if (data.matchedWorkouts?.length) {
           <ul>
             @for (workout of data.matchedWorkouts; track $index) {
-              <li>{{workout.date}} - {{workout.name}} (TrainerRoad ID {{workout.trainerRoadId}})</li>
+              <li>{{workout.date}} - {{workout.name}} ({{syncIdentity(workout)}})</li>
             }
           </ul>
         }
@@ -85,7 +95,7 @@ export interface SyncPreview {
         <p><strong>TrainerRoad activities without workout IDs were found on: {{data.unidentifiedActivityDates?.join(', ')}}.</strong> Please check manually.@if (data.trainerRoadSyncMode === 'MIRROR') { Marked destination workouts may be removed even if they correspond to these activities.}</p>
       }
       @if (data.filteredOut) {
-        <p>TrainerRoad workouts filtered out by type: {{data.filteredOut}}</p>
+        <p>Workouts filtered out by type: {{data.filteredOut}}</p>
       }
       @if (hasChanges) {
         <p>If the list of actions or, in Mirror mode, the dates requiring manual review change before confirmation, sync stops and you can preview again. This check does not compare every workout detail.</p>
@@ -103,6 +113,11 @@ export interface SyncPreview {
 export class SyncPreviewDialogComponent {
   readonly describeSkippedWorkout = describeSkippedWorkout;
   constructor(@Inject(MAT_DIALOG_DATA) public data: SyncPreview) {}
+
+  syncIdentity(workout: {sourcePlatform?: string | null, sourceId?: string | null, trainerRoadId?: string | null}): string {
+    const source = workout.sourcePlatform ? Platform.getTitle(workout.sourcePlatform) : 'TrainerRoad';
+    return `${source} ID ${workout.sourceId ?? workout.trainerRoadId ?? ''}`;
+  }
 
   get hasChanges(): boolean {
     return this.data.copied + this.data.updated + this.data.removed > 0;

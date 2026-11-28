@@ -1,11 +1,14 @@
 package org.freekode.tp2intervals.app.workout
 
 import org.freekode.tp2intervals.domain.ExternalData
+import org.freekode.tp2intervals.domain.Platform
 import java.time.LocalDate
 
 enum class SkippedSyncReason {
     DUPLICATE_TRAINERROAD_ID,
+    DUPLICATE_SOURCE_ID,
     DUPLICATE_INTERVALS_ID,
+    CONFLICTING_TRAINERROAD_ID,
     PROTECTED_EVENT,
     UNIDENTIFIED_ACTIVITY,
 }
@@ -13,16 +16,20 @@ enum class SkippedSyncReason {
 data class SkippedSyncWorkout(
     val date: LocalDate,
     val name: String,
-    val trainerRoadId: String,
+    val trainerRoadId: String?,
     val intervalsIds: List<String>,
     val reason: SkippedSyncReason,
     val trainingPeaksIds: List<String> = emptyList(),
+    val sourcePlatform: Platform? = null,
+    val sourceId: String? = null,
 )
 
 data class MatchedSyncWorkout(
     val date: LocalDate,
     val name: String,
-    val trainerRoadId: String,
+    val trainerRoadId: String?,
+    val sourcePlatform: Platform? = null,
+    val sourceId: String? = null,
 )
 
 data class CopyWorkoutsResponse(

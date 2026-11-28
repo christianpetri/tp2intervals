@@ -12,8 +12,10 @@ import org.freekode.tp2intervals.domain.TrainingType
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.WorkoutRepository
+import org.freekode.tp2intervals.infrastructure.configuration.DefaultConfiguration
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.CreateEventRequestDTO
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.IntervalsWorkoutRepository
+import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configuration.IntervalsConfigurationRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -41,6 +43,12 @@ class IntervalsApiClientIT {
         @DynamicPropertySource
         fun properties(registry: DynamicPropertyRegistry) {
             registry.add("app.intervals.api-url") { wireMock.baseUrl() }
+            registry.add("app.training-peaks.api-url") { "http://127.0.0.1:9" }
+            registry.add("app.trainer-road.api-url") { "http://127.0.0.1:9" }
+            registry.add("app.default-config[intervals.api-key]") { "my-api-key" }
+            registry.add("app.default-config[intervals.athlete-id]") { "i112233" }
+            registry.add("app.default-config[training-peaks.auth-cookie]") { "Production_tpAuth=tp-auth-cookie" }
+            registry.add("app.default-config[trainer-road.auth-cookie]") { "SharedTrainerRoadAuth=my-fav-cookie" }
         }
     }
 
@@ -49,6 +57,20 @@ class IntervalsApiClientIT {
 
     @Autowired
     lateinit var workouts: IntervalsWorkoutRepository
+
+    @Autowired
+    lateinit var configuration: IntervalsConfigurationRepository
+
+    @Autowired
+    lateinit var defaults: DefaultConfiguration
+
+    @Test
+    fun `test configuration overrides provider credentials from the environment`() {
+        assertEquals("my-api-key", configuration.getConfiguration().apiKey)
+        assertEquals("i112233", configuration.getConfiguration().athleteId)
+        assertEquals("Production_tpAuth=tp-auth-cookie", defaults.defaultConfig?.get("training-peaks.auth-cookie"))
+        assertEquals("SharedTrainerRoadAuth=my-fav-cookie", defaults.defaultConfig?.get("trainer-road.auth-cookie"))
+    }
 
     @Test
     fun `update sends PUT and decodes event id, while 404 is not a successful update`() {
@@ -83,7 +105,7 @@ class IntervalsApiClientIT {
         wireMock.verify(postRequestedFor(urlEqualTo(collection))
             .withRequestBody(matchingJsonPath("$.start_date_local", equalTo("2026-11-23T00:00:00"))))
         wireMock.stubFor(get(urlPathEqualTo(collection)).willReturn(okJson(
-            """[{"id":142,"name":"Edited","description":"//////////\ntrainerRoadId=123","start_date_local":"2026-11-23T18:00:00","category":"WORKOUT","type":"Ride","workout_doc":{"steps":"unsupported"}}]""",
+            """[{"id":142,"name":"Edited","description":"//////////\ntrainerRoadId=123","start_date_local":"2026-11-23T18:00:00","category":"WORKOUT","type":"Ride"}]""",
         )))
         val origin = mock(WorkoutRepository::class.java)
         val date = requireNotNull(source.date)

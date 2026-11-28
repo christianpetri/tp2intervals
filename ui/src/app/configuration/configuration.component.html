@@ -6,33 +6,59 @@
 </div>
 
 <form *ngIf="configLoaded" [formGroup]="formGroup" novalidate (ngSubmit)="onSubmit()">
-  <div>
-    <h2>
+  <header class="configuration-header">
+    <h1>Configuration</h1>
+    <p>Connect the platforms you want to use, then save your settings. Connection tests use the entered values without saving them. Keep your credentials private.</p>
+    <div role="status" aria-live="polite">
+      <p *ngIf="hasUnsavedChanges" class="unsaved-message">You have unsaved changes. Select Save settings to keep them.</p>
+    </div>
+  </header>
+
+  <section class="config-section" aria-labelledby="intervals-heading">
+    <h2 id="intervals-heading">
       Intervals.icu
-      <a href="https://github.com/freekode/tp2intervals?tab=readme-ov-file#intervalsicu" target="_blank">
-        <i class="bi bi-question-circle"
+      <a href="https://github.com/freekode/tp2intervals?tab=readme-ov-file#intervalsicu" target="_blank"
+         rel="noopener noreferrer" aria-label="Intervals.icu configuration guide (opens in a new tab)">
+        <i class="bi bi-question-circle" aria-hidden="true"
            matTooltip="How to configure"
            matTooltipPosition="right"></i>
       </a>
     </h2>
 
     <mat-form-field class="full-width">
-      <mat-label>Intervals API Key</mat-label>
-      <input matInput placeholder="123456qwerty123456qwerty1" formControlName="intervals.api-key">
+      <mat-label>Intervals API key</mat-label>
+      <input matInput autocomplete="off" spellcheck="false"
+             placeholder="123456qwerty123456qwerty1" formControlName="intervals.api-key">
     </mat-form-field>
 
     <mat-form-field class="full-width">
-      <mat-label>Intervals Athlete Id</mat-label>
+      <mat-label>Intervals athlete ID</mat-label>
       <input matInput placeholder="i00000" formControlName="intervals.athlete-id">
     </mat-form-field>
+
+    <div class="row test-connection-row">
+      <button mat-stroked-button type="button"
+              [disabled]="intervalsTestInProgress || !formGroup.controls['intervals.api-key'].value || !formGroup.controls['intervals.athlete-id'].value"
+              (click)="testIntervalsConnection()">
+        {{ intervalsTestInProgress ? 'Testing connection...' : 'Test connection' }}
+      </button>
+    </div>
+    <div *ngIf="intervalsTestResult" class="test-connection-result" role="status"
+         [class.success]="intervalsTestSucceeded" [class.error]="!intervalsTestSucceeded">
+      {{ intervalsTestResult }}
+    </div>
 
     <mat-accordion>
       <mat-expansion-panel>
         <mat-expansion-panel-header>
           <mat-panel-title>
-            Advanced properties
+            Advanced settings
           </mat-panel-title>
         </mat-expansion-panel-header>
+
+        <p>These percentages are sent to Intervals.icu when reading calendar workouts. They can affect the power,
+          heart rate and pace target ranges used when converting workouts. The default is 0%; leave these unchanged
+          unless you need different ranges.</p>
 
         <mat-form-field class="full-width">
           <mat-label>Intervals Power range percentage</mat-label>
@@ -50,21 +76,23 @@
         </mat-form-field>
       </mat-expansion-panel>
     </mat-accordion>
-  </div>
+  </section>
 
-  <div>
-    <h2>
+  <section class="config-section" aria-labelledby="training-peaks-heading">
+    <h2 id="training-peaks-heading">
       TrainingPeaks
-      <a href="https://github.com/freekode/tp2intervals?tab=readme-ov-file#trainingpeaks" target="_blank">
-        <i class="bi bi-question-circle"
+      <a href="https://github.com/freekode/tp2intervals?tab=readme-ov-file#trainingpeaks" target="_blank"
+         rel="noopener noreferrer" aria-label="TrainingPeaks configuration guide (opens in a new tab)">
+        <i class="bi bi-question-circle" aria-hidden="true"
            matTooltip="How to configure"
            matTooltipPosition="right"></i>
       </a>
     </h2>
 
     <mat-form-field class="full-width">
-      <mat-label>TrainingPeaks Auth Cookie</mat-label>
-      <input matInput placeholder="Production_tpAuth=very_long_string" formControlName="training-peaks.auth-cookie">
+      <mat-label>TrainingPeaks auth cookie</mat-label>
+      <input matInput autocomplete="off" spellcheck="false"
+             placeholder="Production_tpAuth=very_long_string" formControlName="training-peaks.auth-cookie">
       @if (formGroup.controls['training-peaks.auth-cookie'].errors?.['pattern']) {
         <mat-error>Must be in format Production_tpAuth=[a-zA-Z0-9-_]*</mat-error>
       }
@@ -83,26 +111,29 @@
     <div
       *ngIf="trainingPeaksTestResult"
       class="test-connection-result"
+      role="status"
       [class.success]="trainingPeaksTestSucceeded"
       [class.error]="!trainingPeaksTestSucceeded"
     >
       {{ trainingPeaksTestResult }}
     </div>
-  </div>
+  </section>
 
-  <div>
-    <h2>
+  <section class="config-section" aria-labelledby="trainer-road-heading">
+    <h2 id="trainer-road-heading">
       TrainerRoad
-      <a href="https://github.com/freekode/tp2intervals?tab=readme-ov-file#trainerroad" target="_blank">
-        <i class="bi bi-question-circle"
+      <a href="https://github.com/freekode/tp2intervals?tab=readme-ov-file#trainerroad" target="_blank"
+         rel="noopener noreferrer" aria-label="TrainerRoad configuration guide (opens in a new tab)">
+        <i class="bi bi-question-circle" aria-hidden="true"
            matTooltip="How to configure"
            matTooltipPosition="right"></i>
       </a>
     </h2>
 
     <mat-form-field class="full-width">
-      <mat-label>TrainerRoad Auth Cookie</mat-label>
-      <input matInput placeholder="TrainerRoadAuth=very_long_string" formControlName="trainer-road.auth-cookie">
+      <mat-label>TrainerRoad auth cookie</mat-label>
+      <input matInput autocomplete="off" spellcheck="false"
+             placeholder="SharedTrainerRoadAuth=very_long_string" formControlName="trainer-road.auth-cookie">
       @if (formGroup.controls['trainer-road.auth-cookie'].errors?.['pattern']) {
         <mat-error>Must be in format SharedTrainerRoadAuth=...</mat-error>
       }
@@ -121,6 +152,7 @@
     <div
       *ngIf="trainerRoadTestResult"
       class="test-connection-result"
+      role="status"
       [class.success]="trainerRoadTestSucceeded"
       [class.error]="!trainerRoadTestSucceeded"
     >
@@ -133,25 +165,47 @@
     <i class="bi bi-stars beta-icon"
        matTooltip="Beta feature"
        matTooltipPosition="right"></i>
-  </div>
+  </section>
 
-  <div>
-    <h2>General</h2>
+  <section class="config-section" aria-labelledby="general-heading">
+    <h2 id="general-heading">General</h2>
 
-    <div class="row">
-      <mat-checkbox class="form-checkbox" formControlName="general.debug-mode">
-        Debug Mode
+    <div class="debug-option" [class.debug-option-selected]="formGroup.controls['general.debug-mode'].value">
+      <mat-checkbox formControlName="general.debug-mode" aria-label="Debug mode" aria-describedby="debug-mode-help">
+        <span class="debug-title">Debug mode</span>
+        <span id="debug-mode-help" class="debug-description">
+          Use this first when troubleshooting syncs or connection problems. It records extra application events
+          without workout API JSON. It stays on until you turn it off.
+        </span>
       </mat-checkbox>
     </div>
 
-    <div *ngIf="formGroup.controls['general.debug-mode'].value" class="row" style="margin-bottom: 20px">
-      Log location:<br>
-      Linux: ~/.config/tp2intervals/logs/main.log<br>
-      MacOS: ~/Library/Logs/tp2intervals/main.log<br>
-      Windows: %USERPROFILE%\AppData\Roaming\tp2intervals\logs\main.log<br>
-      JAR: ./tp2intervals.log<br>
+    <div class="debug-option" [class.debug-option-selected]="formGroup.controls['general.developer-debug-mode'].value">
+      <mat-checkbox formControlName="general.developer-debug-mode" aria-label="Developer debug: sanitized workout API JSON" aria-describedby="developer-debug-help">
+        <span class="debug-title">Developer debug: sanitized workout API JSON</span>
+        <span id="developer-debug-help" class="debug-description">
+          Use this separately when investigating workout structure or an API change. It logs selected workout API
+          request and response JSON with sensitive fields redacted, so developers can inspect the data format.
+          Field names are logged and can contain sensitive data. Logs can grow quickly; review them before sharing.
+          Non-JSON bodies and bodies over 1 MiB before or after sanitization are omitted. This mode turns off on restart.
+        </span>
+      </mat-checkbox>
     </div>
-  </div>
+
+    <details class="log-location">
+      <summary>Log locations</summary>
+      <p>Normal application events are logged even when both debug modes are off. Debug output goes to the same log.</p>
+      <p><strong>Default locations</strong> (desktop app unless noted):</p>
+      <ul>
+        <li><strong>Linux:</strong>&ngsp;<code>~/.config/tp2intervals/logs/main.log</code></li>
+        <li><strong>macOS:</strong>&ngsp;<code>~/Library/Logs/tp2intervals/main.log</code></li>
+        <li><strong>Windows:</strong>&ngsp;<code>%APPDATA%\tp2intervals\logs\main.log</code></li>
+        <li><strong>Standalone JAR:</strong>&ngsp;<code>tp2intervals.log</code> in the backend's working directory</li>
+      </ul>
+      <p>On Linux, the desktop app location can differ if <code>XDG_CONFIG_HOME</code> is set. When using a separate backend, check its log instead.</p>
+      <p>Logs may contain sensitive information. Review them before sharing.</p>
+    </details>
+  </section>
 
   <div class="row action-button-section">
     <button
@@ -160,7 +214,7 @@
       type="submit"
       [disabled]="formGroup.invalid || inProgress"
     >
-      Confirm
+      Save settings
     </button>
   </div>
 

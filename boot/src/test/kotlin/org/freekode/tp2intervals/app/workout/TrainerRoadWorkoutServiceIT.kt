@@ -15,6 +15,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 
+@Disabled("Requires a mocked Intervals endpoint; this test can modify provider calendars")
 class TrainerRoadWorkoutServiceIT : BaseSpringITConfig() {
     @Autowired
     lateinit var libraryService: LibraryService

@@ -11,9 +11,6 @@ import java.time.LocalDate
 
 class ToIntervalsWorkoutConverter {
     private val unwantedStepRegex = "^[-*]".toRegex(RegexOption.MULTILINE)
-    private val metadataBlockRegex =
-        """\A(?:\r\n|\n|\r)((?:(?:trainingPeaksId|intervalsId|trainerRoadId)=[^\r\n]*(?:\r\n|\n|\r|$))+)""".toRegex()
-
     fun createWorkoutRequestDTO(libraryContainer: LibraryContainer, workout: Workout): CreateWorkoutRequestDTO {
         val workoutString = getWorkoutString(workout)
         var description = getDescription(workout, workoutString)
@@ -40,8 +37,9 @@ class ToIntervalsWorkoutConverter {
 
     fun createEventRequestDTO(workout: Workout): CreateEventRequestDTO {
         val workoutString = getWorkoutString(workout)
-        val description = getDescription(workout, workoutString)
-        validateTrainerRoadMarker(workout, description)
+        val externalData = workout.details.externalData.copy(intervalsId = null)
+        val description = getDescription(workout, workoutString, externalData)
+        validateTrainerRoadMarker(workout.copy(details = workout.details.copy(externalData = externalData)), description)
         return CreateEventRequestDTO(
             if (workout.startTime != null) {
                 Date.toIsoLocalDateTime(workout.date ?: LocalDate.now(), workout.startTime)
@@ -55,45 +53,44 @@ class ToIntervalsWorkoutConverter {
         )
     }
 
-    private fun getDescription(workout: Workout, workoutString: String?): String {
+    private fun getDescription(
+        workout: Workout,
+        workoutString: String?,
+        externalData: ExternalData = workout.details.externalData,
+    ): String {
         var description = descriptionWithoutExistingMarker(workout)
             .replace(unwantedStepRegex, "`-")
             .let { "$it\n- - - -\n${Signature.description}" }
         description += workoutString
             ?.let { "\n\n- - - -\n$it" }
             .orEmpty()
-        description += "\n\n${workout.details.externalData.toSimpleString()}"
+        description += "\n\n${externalData.toSimpleString()}"
         return description
     }
 
     private fun descriptionWithoutExistingMarker(workout: Workout): String {
         val description = workout.details.description.orEmpty()
-        if (workout.details.externalData.trainerRoadId == null &&
-            ExternalData.trainerRoadIdsInDescription(description).isNotEmpty()) {
-            rejectTrainerRoadMarker()
-        }
-        if (!workout.details.externalData.hasClearTrainerRoadId(description)) return description
-        if (ExternalData.hasAmbiguousMetadata(description)) rejectTrainerRoadMarker()
-
-        val parts = description.split(ExternalData.externalDataDescriptionSeparator, limit = 2)
-        val metadata = metadataBlockRegex.find(parts[1]) ?: rejectTrainerRoadMarker()
-        val fields = metadata.groupValues[1].lines().filter { it.isNotEmpty() }
-            .map { it.substringBefore("=") to it.substringAfter("=") }
-        if (fields.none { it.first == "trainerRoadId" && it.second == workout.details.externalData.trainerRoadId }) {
-            rejectTrainerRoadMarker()
-        }
-        return parts[0] + "\n" + parts[1].substring(metadata.range.last + 1)
+        return workout.details.externalData.descriptionWithoutMetadata(description) ?: rejectExternalDataMarker()
     }
 
     private fun validateTrainerRoadMarker(workout: Workout, description: String) {
-        if (workout.details.externalData.trainerRoadId != null &&
-            !workout.details.externalData.hasClearTrainerRoadId(description)) {
-            rejectTrainerRoadMarker()
+        listOf(Platform.TRAINING_PEAKS, Platform.INTERVALS, Platform.TRAINER_ROAD).forEach { platform ->
+            val id = workout.details.externalData.idFor(platform)
+            val describedIds = ExternalData.idsInDescription(platform, description)
+            val markerIsClear = if (platform == Platform.TRAINER_ROAD) {
+                workout.details.externalData.hasClearTrainerRoadId(description)
+            } else {
+                workout.details.externalData.hasClearId(platform, description)
+            }
+            if ((id != null && !markerIsClear) ||
+                describedIds.any { it != id }) {
+                throw PlatformException(Platform.INTERVALS, "Cannot sync a workout whose description conflicts with the ${platform.title} ID marker")
+            }
         }
     }
 
-    private fun rejectTrainerRoadMarker(): Nothing =
-        throw PlatformException(Platform.INTERVALS, "Cannot sync a workout whose description conflicts with the TrainerRoad ID marker")
+    private fun rejectExternalDataMarker(): Nothing =
+        throw PlatformException(Platform.INTERVALS, "Cannot sync a workout whose description conflicts with its external ID markers")
 
     private fun getWorkoutString(workout: Workout) =
         if (workout.structure != null) {

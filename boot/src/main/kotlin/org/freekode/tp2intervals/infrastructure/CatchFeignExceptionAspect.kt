@@ -31,8 +31,8 @@ class CatchFeignExceptionAspect {
                 e.status() == HttpStatus.FORBIDDEN.value() || e.status() == HttpStatus.UNAUTHORIZED.value() ->
                     "Access denied"
                 platform == Platform.TRAINING_PEAKS && e.status() == HttpStatus.PAYMENT_REQUIRED.value() ->
-                    "HTTP 402: Free accounts have limits on syncing future workouts. " +
-                        "Tomorrow may be available later; try again then or sync today. " +
+                    "HTTP 402: Planning future workouts may require TrainingPeaks Premium. " +
+                        "Try syncing today instead. " +
                         "Check your calendar before retrying, as some workouts may already have been synced."
                 else -> "HTTP request failed with status ${e.status()}"
             }

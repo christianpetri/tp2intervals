@@ -25,6 +25,12 @@ abstract class BaseSpringITConfig {
         @DynamicPropertySource
         fun dynamicProperties(registry: DynamicPropertyRegistry) {
             registry.add("app.trainer-road.api-url") { "http://localhost:${34567}/trainer-road" }
+            registry.add("app.training-peaks.api-url") { "http://127.0.0.1:9" }
+            registry.add("app.intervals.api-url") { "http://127.0.0.1:9" }
+            registry.add("app.default-config[intervals.api-key]") { "my-api-key" }
+            registry.add("app.default-config[intervals.athlete-id]") { "i112233" }
+            registry.add("app.default-config[training-peaks.auth-cookie]") { "Production_tpAuth=tp-auth-cookie" }
+            registry.add("app.default-config[trainer-road.auth-cookie]") { "SharedTrainerRoadAuth=my-fav-cookie" }
         }
 
         @JvmStatic

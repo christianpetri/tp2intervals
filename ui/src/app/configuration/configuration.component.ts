@@ -48,11 +48,15 @@ export class ConfigurationComponent implements OnInit {
     'trainer-road.auth-cookie': [null, [Validators.pattern('^SharedTrainerRoadAuth=.*$')]],
     'trainer-road.remove-html-tags': [null, Validators.required],
     'general.debug-mode': [null, Validators.required],
+    'general.developer-debug-mode': [false],
   });
 
   inProgress = false;
   loadError = false;
   configLoaded = false;
+  intervalsTestInProgress = false;
+  intervalsTestResult: string | null = null;
+  intervalsTestSucceeded = false;
   trainerRoadTestInProgress = false;
   trainerRoadTestResult: string | null = null;
   trainerRoadTestSucceeded = false;
@@ -61,6 +65,8 @@ export class ConfigurationComponent implements OnInit {
   trainingPeaksTestSucceeded = false;
   private trainerRoadTestRequestId = 0;
   private trainingPeaksTestRequestId = 0;
+  private intervalsTestRequestId = 0;
+  private savedValues: Record<string, unknown> | null = null;
 
   constructor(
     private router: Router,
@@ -71,9 +77,59 @@ export class ConfigurationComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.listenIntervalsCredentials()
     this.listenTrainingPeaksCookie()
     this.listenTrainerRoadCookie()
     this.loadConfig()
+  }
+
+  testIntervalsConnection(): void {
+    const apiKey = this.formGroup.controls['intervals.api-key'];
+    const athleteId = this.formGroup.controls['intervals.athlete-id'];
+    apiKey.markAsTouched();
+    athleteId.markAsTouched();
+    if (typeof apiKey.value !== 'string' || !apiKey.value.trim() ||
+        typeof athleteId.value !== 'string' || !athleteId.value.trim()) {
+      this.intervalsTestResult = 'Enter an Intervals.icu API key and athlete ID.';
+      this.intervalsTestSucceeded = false;
+      return;
+    }
+    const requestId = ++this.intervalsTestRequestId;
+    this.intervalsTestInProgress = true;
+    this.configClient.testIntervalsConnection(apiKey.value, athleteId.value).subscribe({
+      next: (response) => {
+        if (requestId !== this.intervalsTestRequestId) return;
+        this.intervalsTestInProgress = false;
+        this.intervalsTestSucceeded = true;
+        this.intervalsTestResult = response?.name
+          ? `Connection verified — Intervals.icu account: ${response.name}.`
+          : 'Connection verified.';
+      },
+      error: (error) => {
+        if (requestId !== this.intervalsTestRequestId) return;
+        this.intervalsTestInProgress = false;
+        this.intervalsTestSucceeded = false;
+        this.intervalsTestResult = error?.error?.message || 'Connection failed.';
+      },
+    });
+  }
+
+  private listenIntervalsCredentials(): void {
+    for (const key of ['intervals.api-key', 'intervals.athlete-id']) {
+      this.formGroup.controls[key].valueChanges.subscribe(() => {
+        ++this.intervalsTestRequestId;
+        this.intervalsTestInProgress = false;
+        this.intervalsTestSucceeded = false;
+        this.intervalsTestResult = null;
+      });
+    }
+  }
+
+  get hasUnsavedChanges(): boolean {
+    const savedValues = this.savedValues;
+    if (!savedValues) return false;
+    const currentValues = this.formGroup.getRawValue();
+    return Object.keys(savedValues).some(key => currentValues[key] !== savedValues[key]);
   }
 
   loadConfig(): void {
@@ -82,6 +138,7 @@ export class ConfigurationComponent implements OnInit {
     this.configClient.getConfig().pipe(finalize(() => this.inProgress = false)).subscribe({
       next: config => {
         this.formGroup.patchValue(config.config)
+        this.savedValues = this.formGroup.getRawValue()
         this.configLoaded = true
       },
       error: () => this.loadError = true,
@@ -90,11 +147,13 @@ export class ConfigurationComponent implements OnInit {
 
   onSubmit(): void {
     this.inProgress = true
-    let newConfiguration = new ConfigData(this.formGroup.getRawValue());
+    const submittedValues = this.formGroup.getRawValue();
+    let newConfiguration = new ConfigData(submittedValues);
 
     this.configClient.updateConfig(newConfiguration).pipe(
       finalize(() => this.inProgress = false)
     ).subscribe(() => {
+      this.savedValues = submittedValues
       this.notificationService.success('Configuration successfully saved')
       this.router.navigate(['/home']);
     });
