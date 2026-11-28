@@ -19,6 +19,8 @@ jobs:
   docker-image:
     needs:
       - jar
+    permissions:
+      contents: read
     uses: ./.github/workflows/workflow-docker-image-new.yml
     with:
       jar-name: tp2intervals

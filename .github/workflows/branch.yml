@@ -33,6 +33,10 @@ jobs:
   docker-image-new:
     needs:
       - jar
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     uses: ./.github/workflows/workflow-docker-image-new.yml
     secrets: inherit
     with:
