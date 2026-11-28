@@ -41,7 +41,8 @@
   },
   "overrides": {
     "@angular-devkit/build-angular": {
-      "piscina": "^4.9.4"
+      "piscina": "^4.9.4",
+      "source-map-loader": "^5.0.0"
     }
   }
 }
