@@ -5,9 +5,53 @@ import {of, Subject, throwError} from 'rxjs';
 import {ConfigData} from 'infrastructure/config-data';
 import {ConfigurationClient} from 'infrastructure/client/configuration.client';
 import {NotificationService} from 'infrastructure/notification.service';
+import {canActivateHome} from 'app/home/can-activate-home';
 import {ConfigurationComponent} from './configuration.component';
 
 describe('ConfigurationComponent', () => {
+  it('saves TrainerRoad and TrainingPeaks without Intervals credentials, but rejects a partial pair', () => {
+    const client = {
+      getConfig: () => of(new ConfigData({
+        'intervals.power-range': '0',
+        'intervals.hr-range': '0',
+        'intervals.pace-range': '0',
+        'trainer-road.remove-html-tags': 'false',
+        'general.debug-mode': 'false',
+      })),
+      updateConfig: jasmine.createSpy().and.returnValue(of({})),
+    };
+    TestBed.configureTestingModule({
+      imports: [ConfigurationComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: client},
+        {provide: NotificationService, useValue: {success: () => {}}},
+        {provide: Router, useValue: {navigate: () => {}}},
+      ],
+    });
+    const fixture = TestBed.createComponent(ConfigurationComponent);
+    fixture.detectChanges();
+    const form = fixture.componentInstance.formGroup;
+    form.patchValue({
+      'trainer-road.auth-cookie': 'SharedTrainerRoadAuth=test',
+      'training-peaks.auth-cookie': 'Production_tpAuth=test',
+    });
+    fixture.detectChanges();
+    const save = fixture.nativeElement.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect(save.disabled).toBeFalse();
+    save.click();
+    expect(client.updateConfig.calls.mostRecent().args[0].config['intervals.api-key']).toBeNull();
+    expect(client.updateConfig.calls.mostRecent().args[0].config['intervals.athlete-id']).toBeNull();
+
+    form.controls['intervals.api-key'].setValue('key');
+    fixture.detectChanges();
+    expect(save.disabled).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Enter both an Intervals.icu API key and athlete ID');
+    form.controls['intervals.athlete-id'].setValue('i123');
+    fixture.detectChanges();
+    expect(save.disabled).toBeFalse();
+    fixture.destroy();
+  });
+
   it('tests the entered Intervals credentials without saving and ignores stale responses', () => {
     const pending = new Subject<{ name: string | null }>();
     const client = {
@@ -28,6 +72,7 @@ describe('ConfigurationComponent', () => {
         {provide: Router, useValue: {}},
       ],
     });
+
     const fixture = TestBed.createComponent(ConfigurationComponent);
     fixture.detectChanges();
     const component = fixture.componentInstance;
@@ -178,5 +223,29 @@ describe('ConfigurationComponent', () => {
     expect(fixture.nativeElement.querySelector('form')).not.toBeNull();
     expect(fixture.componentInstance.formGroup.controls['intervals.athlete-id'].value).toBe('i123');
     fixture.destroy();
+  });
+});
+
+describe('configuration navigation', () => {
+  it('allows configured platforms without Intervals and redirects an unconfigured user', () => {
+    const client = {getConfig: jasmine.createSpy()};
+    const router = {navigate: jasmine.createSpy()};
+    TestBed.configureTestingModule({
+      providers: [
+        {provide: ConfigurationClient, useValue: client},
+        {provide: Router, useValue: router},
+      ],
+    });
+    const check = (values: {[key: string]: string}) => {
+      client.getConfig.and.returnValue(of(new ConfigData(values)));
+      let result: boolean | undefined;
+      TestBed.runInInjectionContext(() => canActivateHome()).subscribe(value => result = value);
+      return result;
+    };
+    expect(check({'trainer-road.auth-cookie': 'SharedTrainerRoadAuth=test', 'training-peaks.auth-cookie': 'Production_tpAuth=test'})).toBeTrue();
+    expect(check({'intervals.api-key': 'key', 'intervals.athlete-id': 'i123'})).toBeTrue();
+    expect(check({'intervals.api-key': 'key'})).toBeFalse();
+    expect(check({})).toBeFalse();
+    expect(router.navigate).toHaveBeenCalledWith(['/config']);
   });
 });

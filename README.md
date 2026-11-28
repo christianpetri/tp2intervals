@@ -166,7 +166,8 @@ For a step-by-step endpoint and data-fidelity check, see
 
 ## Configuration
 Before using the application you need to configure access to platforms.
-Access to Intervals.icu is required, access to other platforms is optional.
+Connect only the platforms needed for your chosen sync. For example, TrainerRoad-to-TrainingPeaks
+sync does not require Intervals.icu. If using Intervals.icu, provide both its API key and athlete ID.
 
 After you gather the required configuration, click **Save settings**.
 If everything is fine, you will be redirected to the home page.

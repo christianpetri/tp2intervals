@@ -1,5 +1,5 @@
 import {Component, OnInit} from '@angular/core';
-import {FormBuilder, FormGroup, ReactiveFormsModule, Validators} from '@angular/forms';
+import {FormBuilder, FormGroup, ReactiveFormsModule, ValidatorFn, Validators} from '@angular/forms';
 import {ConfigData} from 'infrastructure/config-data';
 import {Router} from '@angular/router';
 import {MatFormFieldModule} from "@angular/material/form-field";
@@ -16,6 +16,14 @@ import {MatOptionModule} from "@angular/material/core";
 import {MatSelectModule} from "@angular/material/select";
 import {MatExpansionModule} from "@angular/material/expansion";
 import {MatTooltipModule} from "@angular/material/tooltip";
+
+const intervalsCredentialsValidator: ValidatorFn = control => {
+  const apiKey = control.get(['intervals.api-key'])?.value;
+  const athleteId = control.get(['intervals.athlete-id'])?.value;
+  const hasApiKey = typeof apiKey === 'string' && apiKey.trim().length > 0;
+  const hasAthleteId = typeof athleteId === 'string' && athleteId.trim().length > 0;
+  return hasApiKey === hasAthleteId ? null : {incompleteIntervalsCredentials: true};
+};
 
 @Component({
   selector: 'app-configuration',
@@ -39,8 +47,8 @@ import {MatTooltipModule} from "@angular/material/tooltip";
 })
 export class ConfigurationComponent implements OnInit {
   formGroup: FormGroup = this.formBuilder.group({
-    'intervals.api-key': [null, Validators.required],
-    'intervals.athlete-id': [null, Validators.required],
+    'intervals.api-key': [null],
+    'intervals.athlete-id': [null],
     'intervals.power-range': [null, [Validators.required, Validators.min(0), Validators.max(100)]],
     'intervals.hr-range': [null, [Validators.required, Validators.min(0), Validators.max(100)]],
     'intervals.pace-range': [null, [Validators.required, Validators.min(0), Validators.max(100)]],
@@ -49,7 +57,7 @@ export class ConfigurationComponent implements OnInit {
     'trainer-road.remove-html-tags': [null, Validators.required],
     'general.debug-mode': [null, Validators.required],
     'general.developer-debug-mode': [false],
-  });
+  }, {validators: intervalsCredentialsValidator});
 
   inProgress = false;
   loadError = false;

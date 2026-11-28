@@ -25,6 +25,8 @@
       </a>
     </h2>
 
+    <p>Optional unless you sync with Intervals.icu. If you connect it, enter both the API key and athlete ID.</p>
+
     <mat-form-field class="full-width">
       <mat-label>Intervals API key</mat-label>
       <input matInput autocomplete="off" spellcheck="false"
@@ -35,6 +37,10 @@
       <mat-label>Intervals athlete ID</mat-label>
       <input matInput placeholder="i00000" formControlName="intervals.athlete-id">
     </mat-form-field>
+
+    <p *ngIf="formGroup.hasError('incompleteIntervalsCredentials')" role="alert">
+      Enter both an Intervals.icu API key and athlete ID, or leave both empty.
+    </p>
 
     <div class="row test-connection-row">
       <button mat-stroked-button type="button"

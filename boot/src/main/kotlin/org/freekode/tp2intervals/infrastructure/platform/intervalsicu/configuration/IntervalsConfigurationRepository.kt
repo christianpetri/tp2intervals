@@ -26,8 +26,20 @@ class IntervalsConfigurationRepository(
     @CatchFeignException(platform = Platform.INTERVALS)
     override fun updateConfig(request: UpdateConfigurationRequest) {
         cacheManager.getCache("platformInfoCache")!!.evict(platform().key)
-        val newConfig = getConfigToUpdate(request)
-        validateConfiguration(newConfig)
+        val updatedConfig = request.getByPrefix(platform().key)
+        if (updatedConfig.isEmpty()) return
+        val credentialKeys = listOf("intervals.api-key", "intervals.athlete-id")
+        val normalized = updatedConfig.mapValues { (key, value) ->
+            if (key in credentialKeys && value.isNullOrBlank()) null else value
+        }
+        val currentConfig = appConfigurationRepository.getConfigurationByPrefix(platform().key)
+        val newConfig = currentConfig.configMap + normalized
+        val apiKey = newConfig["intervals.api-key"]
+        val athleteId = newConfig["intervals.athlete-id"]
+        if (apiKey.isNullOrBlank() != athleteId.isNullOrBlank()) {
+            throw PlatformException(platform(), "Enter both an API key and athlete ID, or leave both empty")
+        }
+        if (!apiKey.isNullOrBlank()) validateConfiguration(newConfig)
         appConfigurationRepository.updateConfig(UpdateConfigurationRequest(newConfig))
     }
 
@@ -41,6 +53,11 @@ class IntervalsConfigurationRepository(
 
     fun getConfiguration(): IntervalsConfiguration {
         val config = appConfigurationRepository.getConfigurationByPrefix(platform().key)
+        if (config.find("intervals.api-key").isNullOrBlank() ||
+            config.find("intervals.athlete-id").isNullOrBlank()
+        ) {
+            throw PlatformException(platform(), "Access to the platform is not configured")
+        }
         return IntervalsConfiguration(config)
     }
 
@@ -63,12 +80,6 @@ class IntervalsConfigurationRepository(
         } catch (e: PlatformException) {
             return false
         }
-    }
-
-    private fun getConfigToUpdate(request: UpdateConfigurationRequest): Map<String, String?> {
-        val currentConfig =
-            appConfigurationRepository.getConfigurationByPrefix(platform().key)
-        return currentConfig.configMap + request.getByPrefix(platform().key)
     }
 
     private fun validateConfiguration(newConfig: Map<String, String?>) {
