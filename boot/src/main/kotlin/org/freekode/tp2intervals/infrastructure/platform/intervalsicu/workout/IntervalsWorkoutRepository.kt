@@ -95,10 +95,17 @@ class IntervalsWorkoutRepository(
     }
 
     override fun isSyncedWorkoutUpToDate(source: Workout, target: Workout, sourcePlatform: Platform): Boolean {
-        val date = target.date ?: return false
-        val time = target.startTime ?: return false
+        val date = target.date
+        val time = target.startTime
+        if (date == null || time == null) {
+            log.debug("Intervals.icu sync comparison differs: date or planned time")
+            return false
+        }
         if (source.date != date || source.details.externalData.idFor(sourcePlatform) != target.details.externalData.idFor(sourcePlatform) ||
-            !hasExplicitSyncId(target, sourcePlatform)) return false
+            !hasExplicitSyncId(target, sourcePlatform)) {
+            log.debug("Intervals.icu sync comparison differs: identity or date")
+            return false
+        }
         val workoutWithExternalIds = preserveExternalIds(source, target)
         val workout = if (source.startTime == null) workoutWithExternalIds.withStartTime(time) else workoutWithExternalIds
         val expected = ToIntervalsWorkoutConverter().createEventRequestDTO(workout)
@@ -109,10 +116,15 @@ class IntervalsWorkoutRepository(
         val descriptionsMatch = normalize(expected.description) == actualDescription ||
             (expected.description.endsWith(marker) &&
                 normalize(expected.description.removeSuffix(marker) + metadata.toLegacySimpleString()) == actualDescription)
-        return expected.name == target.details.name &&
-            expected.type == IntervalsTrainingTypeMapper.getByTrainingType(target.details.type) &&
-            java.time.LocalDateTime.parse(expected.start_date_local) == date.atTime(time) &&
-            descriptionsMatch
+        val difference = when {
+            expected.name != target.details.name -> "title"
+            expected.type != IntervalsTrainingTypeMapper.getByTrainingType(target.details.type) -> "workout type"
+            java.time.LocalDateTime.parse(expected.start_date_local) != date.atTime(time) -> "planned time"
+            !descriptionsMatch -> "description"
+            else -> null
+        }
+        if (difference != null) log.debug("Intervals.icu sync comparison differs: {}", difference)
+        return difference == null
     }
 
     override fun deleteSyncedWorkout(workout: Workout) {
@@ -290,7 +302,7 @@ class IntervalsWorkoutRepository(
         return try {
             FromIntervalsWorkoutConverter(eventDTO).toWorkout()
         } catch (e: PlatformException) {
-            log.warn("Can't convert a workout ${eventDTO.name} on ${eventDTO.start_date_local}, skipping...", e)
+            log.warn("Could not convert an Intervals.icu workout; skipping ({})", e.javaClass.simpleName)
             return null
         }
     }

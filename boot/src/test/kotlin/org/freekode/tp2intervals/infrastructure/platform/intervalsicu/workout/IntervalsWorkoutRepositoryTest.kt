@@ -1,5 +1,6 @@
 package org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout
 
+import config.captureLogs
 import config.TestUtils
 import config.mock.IntervalsApiClientMock
 import config.mock.ObjectMapperFactory
@@ -467,7 +468,12 @@ class IntervalsWorkoutRepositoryTest {
         assertTrue(repository.isTrainerRoadWorkoutUpToDate(source, target))
         assertTrue(repository.isTrainerRoadWorkoutUpToDate(source.withStartTime(time), target))
         assertTrue(!repository.isTrainerRoadWorkoutUpToDate(source.withStartTime(LocalTime.NOON), target))
-        assertTrue(!repository.isTrainerRoadWorkoutUpToDate(source.copy(details = source.details.copy(name = "Changed")), target))
+        val messages = captureLogs(IntervalsWorkoutRepository::class.java) {
+            assertTrue(!repository.isTrainerRoadWorkoutUpToDate(
+                source.copy(details = source.details.copy(name = "Private workout")), target,
+            ))
+        }
+        assertEquals(listOf("Intervals.icu sync comparison differs: title"), messages)
         assertTrue(!repository.isTrainerRoadWorkoutUpToDate(source.copy(details = source.details.copy(type = TrainingType.RUN)), target))
         assertTrue(!repository.isTrainerRoadWorkoutUpToDate(source.copy(details = source.details.copy(description = "Changed")), target))
         val changedStep = source.copy(structure = WorkoutStructure(

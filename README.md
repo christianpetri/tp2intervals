@@ -274,8 +274,10 @@ Gather logs from [guide below](#how-to-get-logs). And in case of TrainerRoad pla
 * Windows: %USERPROFILE%\AppData\Roaming\tp2intervals\logs\main.log
 * JAR: ./tp2intervals.log
 
-Debug mode records additional application events and stays enabled until switched off. It does not
-enable workout JSON logging. For investigating workout API changes, enable **Developer debug:
+Calendar sync logs include outcome counts. Debug mode also records preview counts and the first differing
+field category for changed, matched workouts, without logging their names, IDs, or field values in those messages.
+Debug mode stays enabled until switched off and does not enable workout JSON logging. For investigating
+workout API changes, enable **Developer debug:
 sanitized workout API JSON** separately in General. It turns off when the backend restarts.
 It logs selected workout API requests and responses, without headers or URLs. Credentials, IDs,
 free-text values and unrecognized values are redacted; selected workout metrics and schema field names remain.

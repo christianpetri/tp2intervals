@@ -123,20 +123,28 @@ class TrainingPeaksWorkoutRepository(
     override fun isSyncedWorkoutUpToDate(source: Workout, target: Workout, sourcePlatform: Platform): Boolean {
         if (source.date != target.date ||
             source.details.externalData.idFor(sourcePlatform) != target.details.externalData.idFor(sourcePlatform) ||
-            !hasExplicitSyncId(target, sourcePlatform)) return false
+            !hasExplicitSyncId(target, sourcePlatform)) {
+            log.debug("TrainingPeaks sync comparison differs: identity or date")
+            return false
+        }
         val expected = createRequest(
             trainingPeaksUserRepository.getUser().userId,
             preserveIntervalsIdentity(source, target, sourcePlatform),
             sourcePlatform,
         )
         val targetStructure = target.structure?.let { ToTPStructureConverter.toStructureString(objectMapper, it) }
-        return expected.title == target.details.name &&
-            expected.workoutTypeValueId == TPTrainingTypeMapper.getByType(target.details.type) &&
-            normalizeDescription(expected.description) == normalizeDescription(target.details.description) &&
-            source.details.duration?.toMinutes() == target.details.duration?.toMinutes() &&
-            expected.tssPlanned == target.details.load &&
-            (source.startTime == null || source.startTime == target.startTime) &&
-            expected.structure == targetStructure
+        val difference = when {
+            expected.title != target.details.name -> "title"
+            expected.workoutTypeValueId != TPTrainingTypeMapper.getByType(target.details.type) -> "workout type"
+            normalizeDescription(expected.description) != normalizeDescription(target.details.description) -> "description"
+            source.details.duration?.toMinutes() != target.details.duration?.toMinutes() -> "duration"
+            expected.tssPlanned != target.details.load -> "planned TSS"
+            source.startTime != null && source.startTime != target.startTime -> "planned time"
+            expected.structure != targetStructure -> "structure"
+            else -> null
+        }
+        if (difference != null) log.debug("TrainingPeaks sync comparison differs: {}", difference)
+        return difference == null
     }
 
     private fun normalizeDescription(description: String?): String =

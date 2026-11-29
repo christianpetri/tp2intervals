@@ -82,7 +82,7 @@ class WorkoutService(
                 plan.toUpdate.forEach { (source, existing) -> target.updateSyncedWorkout(source, existing, request.sourcePlatform) }
                 plan.toRemove.forEach { target.deleteSyncedWorkout(it, request.sourcePlatform) }
             }
-            return plan.response(request)
+            return plan.response(request).also { logSyncResult(request, it) }
         }
         val sourceWorkoutRepository = workoutRepositoryMap[request.sourcePlatform]!!
         val targetWorkoutRepository = workoutRepositoryMap[request.targetPlatform]!!
@@ -128,8 +128,16 @@ class WorkoutService(
             ExternalData.empty(), // TODO figure smth better
             alreadySyncedCount,
         )
-        log.info("Saved workouts to calendar successfully: $response")
+        logSyncResult(request, response)
         return response
+    }
+
+    private fun logSyncResult(request: CopyFromCalendarToCalendarRequest, response: CopyWorkoutsResponse) {
+        log.info(
+            "Calendar sync completed: source={}, target={}, mode={}, copied={}, updated={}, removed={}, matched={}, skipped={}, filtered={}",
+            request.sourcePlatform, request.targetPlatform, request.trainerRoadSyncMode, response.copied,
+            response.updated, response.removed, response.alreadySynced, response.skipped, response.filteredOut,
+        )
     }
 
     fun previewTrainerRoadSync(request: CopyFromCalendarToCalendarRequest): CopyWorkoutsResponse {
@@ -137,7 +145,13 @@ class WorkoutService(
         if (request.trainerRoadSyncMode == null) {
             throw PlatformException(request.targetPlatform, "A sync mode is required for preview")
         }
-        return prepareCalendarSync(request).response(request)
+        return prepareCalendarSync(request).response(request).also {
+            log.debug(
+                "Calendar sync preview: source={}, target={}, mode={}, copied={}, updated={}, removed={}, matched={}, skipped={}, filtered={}",
+                request.sourcePlatform, request.targetPlatform, request.trainerRoadSyncMode, it.copied,
+                it.updated, it.removed, it.alreadySynced, it.skipped, it.filteredOut,
+            )
+        }
     }
 
     private data class CalendarSyncPlan(
@@ -321,7 +335,7 @@ class WorkoutService(
     }
 
     fun copyWorkoutsC2L(request: CopyFromCalendarToLibraryRequest): CopyWorkoutsResponse {
-        log.info("Received request for copy calendar to library: $request")
+        log.info("Received calendar-to-library copy: source={}, target={}", request.sourcePlatform, request.targetPlatform)
         val sourceWorkoutRepository = workoutRepositoryMap[request.sourcePlatform]!!
         val targetWorkoutRepository = workoutRepositoryMap[request.targetPlatform]!!
         val targetPlanRepository = planRepositoryMap[request.targetPlatform]!!
@@ -341,7 +355,7 @@ class WorkoutService(
     }
 
     fun copyWorkoutL2L(request: CopyFromLibraryToLibraryRequest): CopyWorkoutsResponse {
-        log.info("Received request for copy library to library: $request")
+        log.info("Received library-to-library copy: source={}, target={}", request.sourcePlatform, request.targetPlatform)
         val sourceWorkoutRepository = workoutRepositoryMap[request.sourcePlatform]!!
         val targetWorkoutRepository = workoutRepositoryMap[request.targetPlatform]!!
 
@@ -351,12 +365,12 @@ class WorkoutService(
     }
 
     fun findWorkoutsByName(platform: Platform, name: String): List<WorkoutDetails> {
-        log.info("Received request for find workouts by name, platform: $platform, name: $name")
+        log.info("Received workout search: platform={}", platform)
         return workoutRepositoryMap[platform]!!.findWorkoutsFromLibraryByName(name)
     }
 
     fun deleteWorkoutsFromCalendar(request: DeleteWorkoutRequestDTO) {
-        log.info("Received request to delete workouts from calendar: $request")
+        log.info("Received calendar workout deletion: platform={}", request.platform)
         val workoutRepository = workoutRepositoryMap[request.platform]!!
         workoutRepository.deleteWorkoutsFromCalendar(request.startDate, request.endDate)
     }

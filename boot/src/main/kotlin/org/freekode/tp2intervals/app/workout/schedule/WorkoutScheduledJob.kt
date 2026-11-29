@@ -73,8 +73,6 @@ class WorkoutScheduledJob(
     @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.MINUTES)
     fun job() {
         val requests = getRequests()
-        log.info("Starting processing scheduled requests. There are ${requests.size} requests")
-
         for (request in requests) {
             val id = requireNotNull(request.id)
             val scheduled = try {
@@ -83,11 +81,11 @@ class WorkoutScheduledJob(
                 val now = System.currentTimeMillis()
                 try {
                     if (scheduleRequestRepository.claimDueAttempt(id, now, now - TimeUnit.MINUTES.toMillis(3)) == 1) {
-                        log.error("Failed to read scheduled request {}", id, e)
+                        log.error("Failed to read scheduled request {} ({})", id, e.javaClass.simpleName)
                         scheduleRequestRepository.updateLastResult(id, objectMapper.writeValueAsString(ScheduledSyncResult(LocalDateTime.now(), true)))
                     }
                 } catch (saveError: Exception) {
-                    log.error("Failed to record invalid scheduled request {}", id, saveError)
+                    log.error("Failed to record invalid scheduled request {} ({})", id, saveError.javaClass.simpleName)
                 }
                 continue
             }
@@ -95,27 +93,27 @@ class WorkoutScheduledJob(
             val claimed = try {
                 scheduleRequestRepository.claimDueAttempt(id, now, now - TimeUnit.MINUTES.toMillis((scheduled.intervalMinutes ?: 3).toLong()))
             } catch (e: Exception) {
-                log.error("Failed to claim scheduled request {}", id, e)
+                log.error("Failed to claim scheduled request {} ({})", id, e.javaClass.simpleName)
                 continue
             }
             if (claimed != 1) continue
+            log.info("Running scheduled sync job {}", id)
             val runAt = LocalDateTime.now()
             val result = try {
                 validateScheduledIdentityPermission(scheduled)
                 val response = workoutService.copyWorkoutsC2C(scheduled.forToday())
                 ScheduledSyncResult(runAt, false, response.unidentifiedActivityDates, response.skippedWorkouts)
             } catch (e: Exception) {
-                log.error("Failed to process scheduled request {}", id, e)
+                log.error("Failed to process scheduled request {} (type={}, platform={})",
+                    id, e.javaClass.simpleName, (e as? PlatformException)?.platform)
                 ScheduledSyncResult(runAt, true)
             }
             try {
                 scheduleRequestRepository.updateLastResult(id, objectMapper.writeValueAsString(result))
             } catch (e: Exception) {
-                log.error("Failed to save scheduled request result {}", id, e)
+                log.error("Failed to save scheduled request result {} ({})", id, e.javaClass.simpleName)
             }
         }
-
-        log.info("Finished processing scheduled requests");
     }
 
     private fun ScheduleRequestEntity.toSchedulable(): C2CTodayScheduledRequest {

@@ -15,7 +15,7 @@ class ActivityService(
     private val repositoryMap = repositories.associateBy { it.platform() }
 
     fun syncActivities(request: CopyActivitiesRequest): CopyActivitiesResponse {
-        log.info("Sync activities by request $request")
+        log.info("Received activity sync: source={}, target={}", request.sourcePlatform, request.targetPlatform)
         val sourceActivityRepository = getRepository(request.sourcePlatform)
         val targetActivityRepository = getRepository(request.targetPlatform)
 

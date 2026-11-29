@@ -26,7 +26,7 @@ class LibraryController(
 
     @PostMapping("/api/library-container/copy")
     fun copyLibraryContainer(@RequestBody request: CopyLibraryRequest): CopyPlanResponse {
-        log.debug("Received request to copy the library container: {}", request)
+        log.debug("Received library copy: source={}, target={}", request.sourcePlatform, request.targetPlatform)
         return libraryService.copyLibrary(request)
     }
 }

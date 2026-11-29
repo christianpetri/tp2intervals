@@ -1,6 +1,7 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout
 
 import config.TestUtils
+import config.captureLogs
 import config.mock.ObjectMapperFactory
 import config.mock.TrainingPeaksApiClientMock
 import org.freekode.tp2intervals.domain.ExternalData
@@ -73,6 +74,45 @@ class TrainingPeaksWorkoutRepositoryTest {
     private val objectMapper = ObjectMapperFactory.objectMapper()
 
     private val trainingPeaksUserRepository = trainingPeaksUserRepository()
+
+    @Test
+    fun `missing structure is quiet but invalid structure still warns`() {
+        val converter = TPToWorkoutConverter()
+        val missing = reconciliationWorkout()
+        val empty = reconciliationWorkout().set<ObjectNode>("structure", objectMapper.readTree("""{"structure":[]}"""))
+        val malformed = reconciliationWorkout().set<ObjectNode>("structure", objectMapper.readTree(
+            """{"primaryIntensityMetric":"percentOfFtp","structure":[{"type":"step","steps":[{"targets":[{"minValue":50}]}]}]}"""
+        ))
+
+        val messages = captureLogs(TPToWorkoutConverter::class.java) {
+            for (json in listOf(missing, empty, malformed)) {
+                val dto = objectMapper.treeToValue(json, TPWorkoutCalendarResponseDTO::class.java)
+                assertEquals(null, converter.toWorkout(dto).structure)
+            }
+        }
+
+        assertEquals(1, messages.count { it.contains("Could not convert TrainingPeaks workout structure") })
+    }
+
+    @Test
+    fun `comparison logs the first changed field without workout content`() {
+        val api = FakeReconciliationClient(reconciliationWorkout())
+        val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
+        val day = LocalDate.of(2026, 11, 23)
+        val target = repository.getWorkoutsForReconciliation(day, day).single()
+        val source = Workout(
+            WorkoutDetails(TrainingType.BIKE, "Workout", "Private description", null, null,
+                ExternalData.empty().withTrainerRoad("1")),
+            day, null,
+        )
+
+        val messages = captureLogs(TrainingPeaksWorkoutRepository::class.java) {
+            assertFalse(repository.isTrainerRoadWorkoutUpToDate(source, target))
+        }
+
+        assertEquals(listOf("TrainingPeaks sync comparison differs: description"), messages)
+        assertFalse(messages.any { it.contains("Private description") })
+    }
 
     @Test
     fun `ordinary calendar sync translates TrainingPeaks write failures through the proxy`() {

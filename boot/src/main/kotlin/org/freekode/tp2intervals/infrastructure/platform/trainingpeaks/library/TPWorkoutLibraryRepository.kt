@@ -37,7 +37,7 @@ class TPWorkoutLibraryRepository(
             try {
                 tpToWorkoutConverter.toWorkout(it)
             } catch (e: Exception) {
-                log.warn("Can't convert workout, ${it.id} - ${it.title}, error - ${e.message}'", e)
+                log.warn("Could not convert a TrainingPeaks library workout; skipping ({})", e.javaClass.simpleName)
                 null
             }
         }

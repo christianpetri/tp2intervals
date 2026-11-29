@@ -1,10 +1,12 @@
 package org.freekode.tp2intervals.app.workout
 
 import config.mock.ObjectMapperFactory
+import config.captureLogs
 import org.freekode.tp2intervals.app.workout.schedule.C2CTodayScheduledRequest
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.TrainingType
+import org.freekode.tp2intervals.domain.librarycontainer.LibraryContainer
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.WorkoutRepository
@@ -33,6 +35,67 @@ class WorkoutServiceTest {
     private val date = LocalDate.of(2026, 11, 23)
     private val source = mock(WorkoutRepository::class.java)
     private val target = mock(WorkoutRepository::class.java)
+
+    @Test
+    fun `preview and successful sync log counts without workout details`() {
+        val sourceWorkout = workout("987654321").let {
+            it.copy(details = it.details.copy(name = "Private workout", description = "Private description"))
+        }
+        val existing = target(sourceWorkout, "123456789")
+        `when`(source.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(sourceWorkout))
+        `when`(target.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(existing))
+        val service = service()
+        val request = request().copy(trainerRoadSyncMode = TrainerRoadSyncMode.MIRROR, allowStaleRemoval = true)
+
+        val messages = captureLogs(WorkoutService::class.java) {
+            service.previewTrainerRoadSync(request)
+            service.copyWorkoutsC2C(request)
+        }
+
+        assertTrue(messages.any { it.contains("Calendar sync preview:") && it.contains("updated=1") })
+        assertTrue(messages.any { it.contains("Calendar sync completed:") && it.contains("updated=1") })
+        for (privateValue in listOf("Private workout", "Private description", "987654321", "123456789")) {
+            assertFalse(messages.any { it.contains(privateValue) })
+        }
+    }
+
+    @Test
+    fun `failed sync does not log a successful result`() {
+        val sourceWorkout = workout("1")
+        val existing = target(sourceWorkout, "10")
+        `when`(source.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(sourceWorkout))
+        `when`(target.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(existing))
+        doThrow(IllegalStateException("write failed")).`when`(target).updateSyncedWorkout(sourceWorkout, existing)
+        val request = request().copy(trainerRoadSyncMode = TrainerRoadSyncMode.MIRROR, allowStaleRemoval = true)
+
+        val messages = captureLogs(WorkoutService::class.java) {
+            assertThrows(IllegalStateException::class.java) { service().copyWorkoutsC2C(request) }
+        }
+
+        assertFalse(messages.any { it.contains("Calendar sync completed:") })
+    }
+
+    @Test
+    fun `search and library copy logs omit names and external IDs`() {
+        val sourceWorkout = workout("987654321")
+        val container = LibraryContainer("Private library", date, false, 1, ExternalData.empty().withIntervals("123456789"))
+        `when`(source.getWorkoutFromLibrary(sourceWorkout.details.externalData)).thenReturn(sourceWorkout)
+        val service = service()
+        val request = CopyFromLibraryToLibraryRequest(
+            sourceWorkout.details.externalData, container, Platform.TRAINER_ROAD, Platform.INTERVALS,
+        )
+
+        val messages = captureLogs(WorkoutService::class.java) {
+            service.findWorkoutsByName(Platform.TRAINER_ROAD, "Private search")
+            service.copyWorkoutL2L(request)
+        }
+
+        assertTrue(messages.any { it.contains("workout search") })
+        assertTrue(messages.any { it.contains("library-to-library copy") })
+        for (privateValue in listOf("Private search", "Private library", "987654321", "123456789")) {
+            assertFalse(messages.any { it.contains(privateValue) })
+        }
+    }
 
     private fun service(): WorkoutService {
         `when`(source.platform()).thenReturn(Platform.TRAINER_ROAD)

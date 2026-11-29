@@ -4,6 +4,7 @@ import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.workout.Attachment
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
+import org.freekode.tp2intervals.domain.workout.structure.WorkoutStructure
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.library.TPWorkoutLibraryItemDTO
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.structure.FromTPStructureConverter
 import org.slf4j.LoggerFactory
@@ -54,16 +55,15 @@ class TPToWorkoutConverter {
         )
     }
 
-    private fun toWorkoutStructure(tpWorkout: TPBaseWorkoutResponseDTO) =
-        try {
-            if (tpWorkout.structure == null || tpWorkout.structure.structure.isEmpty()) {
-                throw IllegalArgumentException("There is no structure")
-            }
-            FromTPStructureConverter.toWorkoutStructure(tpWorkout.structure)
+    private fun toWorkoutStructure(tpWorkout: TPBaseWorkoutResponseDTO): WorkoutStructure? {
+        val structure = tpWorkout.structure?.takeIf { it.structure.isNotEmpty() } ?: return null
+        return try {
+            FromTPStructureConverter.toWorkoutStructure(structure)
         } catch (e: IllegalArgumentException) {
             log.warn("Could not convert TrainingPeaks workout structure")
             null
         }
+    }
 
     private fun getWorkoutExternalData(tpWorkout: TPBaseWorkoutResponseDTO): ExternalData {
         return ExternalData.empty().withTrainingPeaks(tpWorkout.id).fromSimpleString(tpWorkout.description ?: "")
