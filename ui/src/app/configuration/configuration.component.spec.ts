@@ -31,6 +31,8 @@ describe('ConfigurationComponent', () => {
     const fixture = TestBed.createComponent(ConfigurationComponent);
     fixture.detectChanges();
     const form = fixture.componentInstance.formGroup;
+    expect(form.controls['trainer-road.remove-html-tags'].value).toBeFalse();
+    expect(fixture.nativeElement.textContent).toContain('Remove HTML tags from description (recommended)');
     form.patchValue({
       'trainer-road.auth-cookie': 'SharedTrainerRoadAuth=test',
       'training-peaks.auth-cookie': 'Production_tpAuth=test',

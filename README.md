@@ -195,6 +195,9 @@ The app automatically will remove redundant parts and only require cookie will r
 
 Cookie `SharedTrainerRoadAuth` (key and value, smth like `SharedTrainerRoadAuth=very_long_string`) is required for the app.
 
+Removing HTML tags from TrainerRoad descriptions is recommended and enabled by default for new configurations.
+Existing settings are preserved. This can prevent repeated updates when TrainingPeaks changes HTML formatting.
+
 The unofficial, reverse-engineered API notes and sanitized example responses are documented in
 [docs/trainerroad-api/](docs/trainerroad-api/README.md).
 

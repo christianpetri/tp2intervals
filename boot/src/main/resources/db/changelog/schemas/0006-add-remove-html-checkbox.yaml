@@ -2,6 +2,10 @@ databaseChangeLog:
   - changeSet:
       id: _
       author: _
+      # Preserve databases that applied this change with the original false default.
+      validCheckSum:
+        - '8:68b4b80b8867a47014e080e898915a3f'
+        - '9:ebe4c43cc3ea475e9eca51b7e7122119'
       changes:
         - insert:
             tableName: config
@@ -12,4 +16,4 @@ databaseChangeLog:
 
               - column:
                   name: value
-                  value: 'false'
+                  value: 'true'
