@@ -8,17 +8,20 @@ on:
 jobs:
   jar:
     uses: ./.github/workflows/workflow-jar.yml
-    secrets: inherit
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar
       dry-run: false
 
   docker-image-new:
+    if: ${{ false }}
     needs:
       - jar
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     uses: ./.github/workflows/workflow-docker-image-new.yml
-    secrets: inherit
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar
@@ -35,7 +38,6 @@ jobs:
           - os: windows-latest
 
     uses: ./.github/workflows/workflow-electron.yml
-    secrets: inherit
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar

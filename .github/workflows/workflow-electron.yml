@@ -9,6 +9,10 @@ on:
       jar-artifact-name:
         required: true
         type: string
+      artifact-retention-days:
+        required: false
+        type: number
+        default: 0
       os:
         required: true
         type: string
@@ -20,10 +24,13 @@ on:
 jobs:
   executable:
     runs-on: ${{ inputs.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@master
+      - uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.jar-artifact-name }}
           path: artifact
@@ -42,6 +49,11 @@ jobs:
         if: ${{ inputs.dry-run == true }}
         run: npm run build --prefix electron
 
+      - name: Smoke test Windows executable
+        if: ${{ inputs.dry-run == true && inputs.os == 'windows-latest' }}
+        shell: pwsh
+        run: ./electron/scripts/smoke-test-windows.ps1
+
       - name: Publish electron
         if: ${{ inputs.dry-run == false }}
         env:
@@ -51,8 +63,9 @@ jobs:
       - name: Show me what you got
         run: ls electron/dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: tp2intervals-${{ inputs.os }}
           path: electron/dist/tp2intervals*
           if-no-files-found: error
+          retention-days: ${{ inputs.artifact-retention-days }}

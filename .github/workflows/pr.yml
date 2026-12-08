@@ -17,20 +17,19 @@ jobs:
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar
-      dry-run: true
+      artifact-retention-days: 14
       provider-free: true
 
   docker-image:
-    needs: jar
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: tp2intervals-jar
-          path: artifact
-      - name: Build local image
-        run: docker build --build-arg JAR_PATH=artifact/tp2intervals.jar .
+    if: ${{ false }}
+    needs:
+      - jar
+    permissions:
+      contents: read
+    uses: ./.github/workflows/workflow-docker-image-new.yml
+    with:
+      jar-name: tp2intervals
+      jar-artifact-name: tp2intervals-jar
 
   electron:
     needs:
@@ -39,10 +38,11 @@ jobs:
       matrix:
         environment:
           - os: ubuntu-latest
+          - os: windows-latest
 
     uses: ./.github/workflows/workflow-electron.yml
     with:
       jar-name: tp2intervals
       jar-artifact-name: tp2intervals-jar
-      dry-run: true
       os: ${{ matrix.environment.os }}
+      artifact-retention-days: 14
