@@ -18,10 +18,12 @@ data class CopyFromCalendarToCalendarRequest(
     val allowStaleRemoval: Boolean = false,
     val expectedActions: List<SyncPlanAction>? = null,
     val expectedUnidentifiedActivityDates: List<LocalDate>? = null,
+    val copyOnceMoveNotes: Boolean = false,
+    val allowCopyOnceSourceWrite: Boolean = false,
 )
 
 enum class TrainerRoadSyncMode {
-    MIRROR, ADD_MISSING
+    MIRROR, ADD_MISSING, COPY_ONCE
 }
 
 data class SyncPlanAction(
@@ -33,8 +35,13 @@ data class SyncPlanAction(
     val trainingPeaksId: String? = null,
     val sourcePlatform: Platform? = null,
     val sourceId: String? = null,
+    val previousDate: LocalDate? = null,
+    val sourceEventId: String? = null,
+    val noteId: String? = null,
+    val targetDate: LocalDate? = null,
+    val previousNoteDate: LocalDate? = null,
 )
 
 enum class SyncAction {
-    ADD, UPDATE, REMOVE
+    ADD, UPDATE, REMOVE, ADOPT, TRACK_COPY_ONCE_DATE, CREATE_MOVE_NOTE, UPDATE_MOVE_NOTE
 }

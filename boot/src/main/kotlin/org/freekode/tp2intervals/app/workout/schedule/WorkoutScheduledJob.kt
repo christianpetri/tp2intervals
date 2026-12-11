@@ -125,6 +125,9 @@ class WorkoutScheduledJob(
     }
 
     private fun validateScheduledIdentityPermission(request: C2CTodayScheduledRequest) {
+        require(request.trainerRoadSyncMode != TrainerRoadSyncMode.COPY_ONCE) {
+            "Copy once requires a manual preview and cannot be scheduled"
+        }
         require(!request.removeStaleTrainerRoad &&
             (request.trainerRoadSyncMode != TrainerRoadSyncMode.MIRROR ||
                 (request.mirrorByTrainerRoadId && request.allowUnidentifiedSourceRemoval))) {

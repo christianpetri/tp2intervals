@@ -13,6 +13,7 @@ data class Workout(
     val structure: WorkoutStructure?,
     val startTime: LocalTime? = null,
     val protectedFromTrainerRoadSync: Boolean = false,
+    val intervalsExternalId: String? = null,
 ) : Serializable {
     companion object {
         fun note(date: LocalDate, name: String, description: String?, externalData: ExternalData): Workout {

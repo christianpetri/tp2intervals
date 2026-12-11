@@ -9,6 +9,7 @@ import org.freekode.tp2intervals.domain.TrainingType
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.WorkoutRepository
+import org.freekode.tp2intervals.domain.workout.CopyOnceMarker
 import org.freekode.tp2intervals.domain.workout.TrainerRoadReconciliationSource
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.app.workout.CopyFromCalendarToCalendarRequest
@@ -74,6 +75,35 @@ class TrainingPeaksWorkoutRepositoryTest {
     private val objectMapper = ObjectMapperFactory.objectMapper()
 
     private val trainingPeaksUserRepository = trainingPeaksUserRepository()
+
+    @Test
+    fun `copy once appends and verifies a TrainingPeaks source note while preserving other fields`() {
+        val original = reconciliationWorkout().put("coachComments", "Keep this")
+        val api = FakeReconciliationClient(original)
+        val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
+        val day = LocalDate.of(2026, 11, 23)
+        val source = repository.getWorkoutsForReconciliation(day, day).single()
+        val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "10", Platform.INTERVALS, "i123", "42")
+
+        repository.appendCopyOnceMarker(source, marker)
+
+        assertEquals("//////////\ntrainerRoadId=1\n$marker", api.workout.path("description").asText())
+        assertEquals("Keep this", api.workout.path("coachComments").asText())
+        assertEquals(1, api.updates)
+    }
+
+    @Test
+    fun `copy once refuses to overwrite a changed TrainingPeaks source note`() {
+        val api = FakeReconciliationClient(reconciliationWorkout())
+        val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
+        val source = repository.getWorkoutsForReconciliation(LocalDate.of(2026, 11, 23), LocalDate.of(2026, 11, 23)).single()
+        api.workout.put("description", "Changed elsewhere")
+
+        assertThrows(PlatformException::class.java) {
+            repository.appendCopyOnceMarker(source, CopyOnceMarker(Platform.TRAINING_PEAKS, "10", Platform.INTERVALS, "i123", "42"))
+        }
+        assertEquals(0, api.updates)
+    }
 
     @Test
     fun `missing structure is quiet but invalid structure still warns`() {
@@ -556,6 +586,92 @@ class TrainingPeaksWorkoutRepositoryTest {
 
         assertThrows(PlatformException::class.java) { repository.updateSyncedWorkout(source, existing) }
         assertEquals(0, api.updates)
+    }
+
+    @Test
+    fun `TrainerRoad update rechecks occurrence IDs and leaves a conflicting target unchanged`() {
+        val api = FakeReconciliationClient(reconciliationWorkout().put(
+            "description", "//////////\nintervalsId=42\ntrainerRoadId=1\ntrainerRoadActivityId=original",
+        ))
+        val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
+        val day = LocalDate.of(2026, 11, 23)
+        val existing = repository.getWorkoutsForReconciliation(day, day).single()
+        val source = Workout(
+            WorkoutDetails(TrainingType.BIKE, "Changed", null, null, null,
+                ExternalData.empty().withTrainerRoad("1").withTrainerRoadActivity("original")),
+            day, null,
+        )
+        api.workout.put("description", "//////////\nintervalsId=42\ntrainerRoadId=1\ntrainerRoadActivityId=replaced")
+
+        assertThrows(PlatformException::class.java) { repository.updateSyncedWorkout(source, existing) }
+        assertEquals(0, api.updates)
+        assertTrue(api.workout.path("description").asText().contains("trainerRoadActivityId=replaced"))
+    }
+
+    @Test
+    fun `sync skips a conflicting TrainingPeaks occurrence while copying unrelated workouts`() {
+        for (mode in listOf(TrainerRoadSyncMode.ADD_MISSING, TrainerRoadSyncMode.MIRROR)) {
+            val api = MutableCalendarClient().apply {
+                loseFirstResponse = false
+                workouts.add(reconciliationWorkout().put(
+                    "description", "//////////\nintervalsId=42\ntrainerRoadId=1\ntrainerRoadActivityId=old",
+                ))
+            }
+            val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
+            val day = LocalDate.of(2026, 11, 23)
+            val source = mock(WorkoutRepository::class.java)
+            val workouts = listOf("1", "2").map { id ->
+                Workout(WorkoutDetails(TrainingType.BIKE, "Workout $id", null, null, null,
+                    ExternalData.empty().withTrainerRoad(id).withTrainerRoadActivity("new-$id")), day, null)
+            }
+            `when`(source.platform()).thenReturn(Platform.TRAINER_ROAD)
+            `when`(source.getTrainerRoadReconciliationSource(day, day))
+                .thenReturn(TrainerRoadReconciliationSource(workouts, emptyList()))
+            val request = CopyFromCalendarToCalendarRequest(day, day, listOf(TrainingType.BIKE), true,
+                Platform.TRAINER_ROAD, Platform.TRAINING_PEAKS, trainerRoadSyncMode = mode, allowStaleRemoval = true)
+
+            val result = WorkoutService(listOf(source, repository), emptyList()).copyWorkoutsC2C(request)
+
+            assertEquals(1, result.skipped)
+            assertEquals(1, result.copied)
+            assertEquals("new-1", result.skippedWorkouts.single().sourceEventId)
+            assertEquals(listOf("old"), result.skippedWorkouts.single().targetEventIds)
+            assertTrue(api.workouts.first().path("description").asText().contains("trainerRoadActivityId=old"))
+            assertEquals(1, api.creates)
+        }
+    }
+
+    @Test
+    fun `legacy TrainerRoad source retains the target occurrence marker on update`() {
+        val api = FakeReconciliationClient(reconciliationWorkout().put(
+            "description", "//////////\ntrainerRoadId=1\ntrainerRoadActivityId=original",
+        ))
+        val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
+        val day = LocalDate.of(2026, 11, 23)
+        val existing = repository.getWorkoutsForReconciliation(day, day).single()
+        val source = Workout(WorkoutDetails(TrainingType.BIKE, "Changed", null, null, null,
+            ExternalData.empty().withTrainerRoad("1")), day, null)
+
+        repository.updateSyncedWorkout(source, existing)
+
+        assertTrue(api.workout.path("description").asText().contains("trainerRoadActivityId=original"))
+    }
+
+    @Test
+    fun `legacy TrainingPeaks target accepts and retains the source occurrence marker`() {
+        val api = FakeReconciliationClient(reconciliationWorkout().put(
+            "description", "//////////\nintervalsId=42\ntrainerRoadId=1",
+        ))
+        val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
+        val day = LocalDate.of(2026, 11, 23)
+        val existing = repository.getWorkoutsForReconciliation(day, day).single()
+        val source = Workout(WorkoutDetails(TrainingType.BIKE, "Changed", null, null, null,
+            ExternalData.empty().withTrainerRoad("1").withTrainerRoadActivity("original")), day, null)
+
+        repository.updateSyncedWorkout(source, existing)
+
+        assertTrue(api.workout.path("description").asText().contains("trainerRoadActivityId=original"))
+        assertTrue(api.workout.path("description").asText().contains("intervalsId=42"))
     }
 
     @Test

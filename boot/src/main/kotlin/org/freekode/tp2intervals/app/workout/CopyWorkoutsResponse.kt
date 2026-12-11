@@ -9,8 +9,18 @@ enum class SkippedSyncReason {
     DUPLICATE_SOURCE_ID,
     DUPLICATE_INTERVALS_ID,
     CONFLICTING_TRAINERROAD_ID,
+    CONFLICTING_TRAINERROAD_OCCURRENCE_ID,
     PROTECTED_EVENT,
     UNIDENTIFIED_ACTIVITY,
+    UNVERIFIED_SOURCE_DELETION,
+    COPY_ONCE_UNCERTAIN,
+    COPY_ONCE_MISSING,
+    COPY_ONCE_TARGET_OUTSIDE_WINDOW,
+    COPY_ONCE_SOURCE_OUTSIDE_WINDOW,
+    COPY_ONCE_NOTE_UNCERTAIN,
+    COPY_ONCE_NOTE_OUTSIDE_WINDOW,
+    COPY_ONCE_SOURCE_DATE_CHANGED,
+    COPY_ONCE_DATES_DIFFER,
 }
 
 data class SkippedSyncWorkout(
@@ -22,6 +32,10 @@ data class SkippedSyncWorkout(
     val trainingPeaksIds: List<String> = emptyList(),
     val sourcePlatform: Platform? = null,
     val sourceId: String? = null,
+    val sourceEventId: String? = null,
+    val targetEventIds: List<String> = emptyList(),
+    val outsideDate: LocalDate? = null,
+    val relatedDate: LocalDate? = null,
 )
 
 data class MatchedSyncWorkout(
@@ -46,4 +60,7 @@ data class CopyWorkoutsResponse(
     val unidentifiedActivityDates: List<LocalDate> = emptyList(),
     val skippedWorkouts: List<SkippedSyncWorkout> = emptyList(),
     val matchedWorkouts: List<MatchedSyncWorkout> = emptyList(),
+    val adopted: Int = 0,
+    val trackedDates: Int = 0,
+    val moveNotes: Int = 0,
 )

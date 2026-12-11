@@ -15,7 +15,7 @@ class FromIntervalsWorkoutConverter(
 ) {
     private val workoutDoc: IntervalsWorkoutDocDTO? by lazy { eventDTO.workout_doc }
     private val externalData: ExternalData by lazy {
-        ExternalData.empty().withIntervals(eventDTO.id.toString()).fromSimpleString(eventDTO.description ?: "")
+        intervalsExternalIdentity(eventDTO.id, eventDTO.description, eventDTO.external_id).first
     }
 
     fun toWorkout(): Workout {
@@ -33,6 +33,9 @@ class FromIntervalsWorkoutConverter(
             eventDTO.start_date_local.toLocalDate(),
             workoutsStructure,
             eventDTO.start_date_local.toLocalTime(),
+            protectedFromTrainerRoadSync = eventDTO.paired_activity_id != null ||
+                intervalsExternalIdentity(eventDTO.id, eventDTO.description, eventDTO.external_id).second,
+            intervalsExternalId = eventDTO.external_id,
         )
     }
 

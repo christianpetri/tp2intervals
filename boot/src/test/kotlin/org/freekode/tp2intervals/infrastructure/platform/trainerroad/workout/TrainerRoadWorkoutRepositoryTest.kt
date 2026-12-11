@@ -88,6 +88,7 @@ class TrainerRoadWorkoutRepositoryTest {
         val workout = service.getWorkoutsFromCalendar(date, date, 123).single().withStartTime(LocalTime.NOON)
 
         assertEquals(date, workout.date)
+        assertEquals("occurrence-1", workout.details.externalData.trainerRoadActivityId)
     }
 
     @Test

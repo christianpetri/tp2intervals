@@ -12,12 +12,15 @@ import org.freekode.tp2intervals.domain.TrainingType
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.WorkoutRepository
+import org.freekode.tp2intervals.domain.workout.CopyOnceMarker
 import org.freekode.tp2intervals.infrastructure.configuration.DefaultConfiguration
+import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.CreateEventRequestDTO
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.IntervalsWorkoutRepository
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configuration.IntervalsConfigurationRepository
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import org.mockito.Mockito.mock
@@ -43,7 +46,7 @@ class IntervalsApiClientIT {
         @DynamicPropertySource
         fun properties(registry: DynamicPropertyRegistry) {
             registry.add("app.intervals.api-url") { wireMock.baseUrl() }
-            registry.add("app.training-peaks.api-url") { "http://127.0.0.1:9" }
+            registry.add("app.training-peaks.api-url") { wireMock.baseUrl() }
             registry.add("app.trainer-road.api-url") { "http://127.0.0.1:9" }
             registry.add("app.default-config[intervals.api-key]") { "my-api-key" }
             registry.add("app.default-config[intervals.athlete-id]") { "i112233" }
@@ -64,6 +67,9 @@ class IntervalsApiClientIT {
     @Autowired
     lateinit var defaults: DefaultConfiguration
 
+    @Autowired
+    lateinit var workoutService: WorkoutService
+
     @Test
     fun `test configuration overrides provider credentials from the environment`() {
         assertEquals("my-api-key", configuration.getConfiguration().apiKey)
@@ -83,6 +89,164 @@ class IntervalsApiClientIT {
 
         wireMock.stubFor(put(urlEqualTo("/api/v1/athlete/i112233/events/43")).willReturn(notFound()))
         assertNull(client.updateEvent("i112233", "43", request))
+    }
+
+    @Test
+    fun `event lookup distinguishes found not found and provider failures`() {
+        val path = "/api/v1/athlete/i112233/events"
+        wireMock.stubFor(get(urlEqualTo("$path/42")).willReturn(okJson(
+            """{"id":42,"name":"Workout","description":null,"start_date_local":"2026-12-10T18:00:00","category":"WORKOUT","type":"Ride"}""")))
+        wireMock.stubFor(get(urlEqualTo("$path/43")).willReturn(notFound()))
+        wireMock.stubFor(get(urlEqualTo("$path/44")).willReturn(serverError()))
+        assertEquals(LocalDate.of(2026, 12, 10), workouts.getWorkoutLocation("42"))
+        assertNull(workouts.getWorkoutLocation("43"))
+        assertThrows(feign.FeignException::class.java) { workouts.getWorkoutLocation("44") }
+    }
+
+    @Test
+    fun `move note creation and update use note category and a partial update`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val path = "$collection/301"
+        wireMock.stubFor(post(urlEqualTo(collection)).willReturn(okJson("""{"id":301}""")))
+        wireMock.stubFor(get(urlEqualTo(path)).willReturn(okJson(
+            """{"id":301,"name":"Copy once: source date changed","description":"Old","start_date_local":"2026-12-10T00:00:00","category":"NOTE","type":null,"external_id":"tp2i-note:v1:tp:10:42"}""")))
+        wireMock.stubFor(put(urlEqualTo(path)).willReturn(okJson("""{"id":301}""")))
+        val date = LocalDate.of(2026, 12, 10)
+        assertEquals("301", workouts.createCopyOnceNote(date, "Copy once: source date changed", "Old", "tp2i-note:v1:tp:10:42"))
+        assertEquals(date, workouts.getCopyOnceNote("301")?.date)
+        workouts.updateCopyOnceNote("301", date.plusDays(1), "New")
+        wireMock.verify(postRequestedFor(urlEqualTo(collection))
+            .withRequestBody(matchingJsonPath("$.category", equalTo("NOTE")))
+            .withRequestBody(matchingJsonPath("$.external_id", equalTo("tp2i-note:v1:tp:10:42"))))
+        wireMock.verify(putRequestedFor(urlEqualTo(path))
+            .withRequestBody(equalToJson("""{"start_date_local":"2026-12-11T00:00:00","description":"New"}""")))
+    }
+
+    @Test
+    fun `athlete timezone must be present and valid`() {
+        val path = "/api/v1/athlete/i112233"
+        wireMock.stubFor(get(urlEqualTo(path)).willReturn(okJson("""{"id":"i112233","timezone":"Europe/Amsterdam"}""")))
+        assertEquals("Europe/Amsterdam", configuration.calendarTimeZone().id)
+        wireMock.stubFor(get(urlEqualTo(path)).atPriority(1).willReturn(okJson("""{"id":"i112233"}""")))
+        assertThrows(PlatformException::class.java) { configuration.calendarTimeZone() }
+    }
+
+    @Test
+    fun `copy once updates only the source description and verifies it`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val marker = CopyOnceMarker(Platform.INTERVALS, "42", Platform.TRAINING_PEAKS, "123", "99")
+        val before = """[{"id":42,"name":"Workout","description":"Original","start_date_local":"2026-11-23T18:00:00","category":"WORKOUT","type":"Ride","external_id":"foreign-key"}]"""
+        val after = """[{"id":42,"name":"Workout","description":"Original\n$marker","start_date_local":"2026-11-23T18:00:00","category":"WORKOUT","type":"Ride","external_id":"foreign-key"}]"""
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("source-note")
+            .whenScenarioStateIs("Started").willReturn(okJson(before)))
+        wireMock.stubFor(put(urlEqualTo("$collection/42")).inScenario("source-note")
+            .whenScenarioStateIs("Started").willSetStateTo("Updated").willReturn(okJson("""{"id":42}""")))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("source-note")
+            .whenScenarioStateIs("Updated").willReturn(okJson(after)))
+        val source = Workout(
+            WorkoutDetails(TrainingType.BIKE, "Workout", "Original", null, null, ExternalData.empty().withIntervals("42")),
+            LocalDate.of(2026, 11, 23), null, intervalsExternalId = "foreign-key",
+        )
+
+        workouts.appendCopyOnceMarker(source, marker)
+
+        wireMock.verify(putRequestedFor(urlEqualTo("$collection/42"))
+            .withRequestBody(equalToJson("""{"description":"Original\n$marker"}""")))
+    }
+
+    @Test
+    fun `copy once through real provider clients preserves a deleted destination as missing`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val tpBase = "/fitness/v6/athletes/123/workouts"
+        val tpDate = "$tpBase/2026-11-23/2026-11-23"
+        val marker = "tp2i-copy-once:v1:TRAINING_PEAKS:10:INTERVALS:i112233:42"
+        fun tp(description: String) = """{"workoutId":10,"workoutDay":"2026-11-23T00:00:00","workoutTypeValueId":2,"title":"Workout","description":"$description","completed":null,"totalTime":null,"startTime":null,"startTimePlanned":null,"distance":null,"tssActual":null,"calories":null,"powerAverage":null}"""
+        val original = tp("Original")
+        val recorded = tp("Original\\n$marker")
+        wireMock.stubFor(get(urlEqualTo("/users/v3/token"))
+            .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
+        wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
+            .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
+        wireMock.stubFor(get(urlEqualTo(tpDate)).inScenario("copy-once")
+            .whenScenarioStateIs("Started").willReturn(okJson("[$original]")))
+        wireMock.stubFor(get(urlEqualTo(tpDate)).inScenario("copy-once")
+            .whenScenarioStateIs("Recorded").willReturn(okJson("[$recorded]")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/10")).inScenario("copy-once")
+            .whenScenarioStateIs("Created").willReturn(okJson(original)))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/10")).inScenario("copy-once")
+            .whenScenarioStateIs("Recorded").willReturn(okJson(recorded)))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).willReturn(okJson("[]")))
+        wireMock.stubFor(post(urlEqualTo(collection)).inScenario("copy-once")
+            .whenScenarioStateIs("Started").willSetStateTo("Created").willReturn(okJson("""{"id":42}""")))
+        wireMock.stubFor(put(urlEqualTo("$tpBase/10")).inScenario("copy-once")
+            .whenScenarioStateIs("Created").willSetStateTo("Recorded").willReturn(okJson(recorded)))
+        val day = LocalDate.of(2026, 11, 23)
+        val request = CopyFromCalendarToCalendarRequest(
+            day, day, listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+        )
+
+        val preview = workoutService.previewTrainerRoadSync(request)
+        assertEquals(1, preview.copied)
+        assertThrows(PlatformException::class.java) {
+            workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+        }
+        wireMock.verify(0, postRequestedFor(urlEqualTo(collection)))
+        wireMock.verify(0, putRequestedFor(urlEqualTo("$tpBase/10")))
+        workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, allowCopyOnceSourceWrite = true))
+        val afterDeletion = workoutService.previewTrainerRoadSync(request)
+
+        assertEquals(0, afterDeletion.copied)
+        assertEquals(org.freekode.tp2intervals.app.workout.SkippedSyncReason.COPY_ONCE_MISSING,
+            afterDeletion.skippedWorkouts.single().reason)
+        wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
+        wireMock.verify(putRequestedFor(urlEqualTo("$tpBase/10"))
+            .withRequestBody(matchingJsonPath("$.description", equalTo("Original\n$marker"))))
+    }
+
+    @Test
+    fun `copy once through real clients preserves a deleted TrainingPeaks destination as missing`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val tpBase = "/fitness/v6/athletes/123/workouts"
+        val marker = "tp2i-copy-once:v1:INTERVALS:42:TRAINING_PEAKS:123:99"
+        fun event(description: String) = """[{"id":42,"name":"Workout","description":"$description","start_date_local":"2026-11-23T18:00:00","category":"WORKOUT","type":"Ride","external_id":"foreign-key","workout_doc":null,"moving_time":null,"icu_training_load":null}]"""
+        wireMock.stubFor(get(urlEqualTo("/users/v3/token"))
+            .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
+        wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
+            .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[]")))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("reverse-copy-once")
+            .whenScenarioStateIs("Started").willReturn(okJson(event("Original"))))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("reverse-copy-once")
+            .whenScenarioStateIs("Created").willReturn(okJson(event("Original"))))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("reverse-copy-once")
+            .whenScenarioStateIs("Recorded").willReturn(okJson(event("Original\\n$marker"))))
+        wireMock.stubFor(post(urlEqualTo(tpBase)).inScenario("reverse-copy-once")
+            .whenScenarioStateIs("Started").willSetStateTo("Created").willReturn(okJson("""{"workoutId":99}""")))
+        wireMock.stubFor(put(urlEqualTo("$collection/42")).inScenario("reverse-copy-once")
+            .whenScenarioStateIs("Created").willSetStateTo("Recorded").willReturn(okJson("""{"id":42}""")))
+        val day = LocalDate.of(2026, 11, 23)
+        val request = CopyFromCalendarToCalendarRequest(
+            day, day, listOf(TrainingType.BIKE), true, Platform.INTERVALS, Platform.TRAINING_PEAKS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+        )
+
+        val preview = workoutService.previewTrainerRoadSync(request)
+        assertEquals(1, preview.copied)
+        assertThrows(PlatformException::class.java) {
+            workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+        }
+        wireMock.verify(0, postRequestedFor(urlEqualTo(tpBase)))
+        wireMock.verify(0, putRequestedFor(urlEqualTo("$collection/42")))
+        workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, allowCopyOnceSourceWrite = true))
+        val afterDeletion = workoutService.previewTrainerRoadSync(request)
+
+        assertEquals(0, afterDeletion.copied)
+        assertEquals(org.freekode.tp2intervals.app.workout.SkippedSyncReason.COPY_ONCE_MISSING,
+            afterDeletion.skippedWorkouts.single().reason)
+        wireMock.verify(1, postRequestedFor(urlEqualTo(tpBase)))
+        wireMock.verify(putRequestedFor(urlEqualTo("$collection/42"))
+            .withRequestBody(equalToJson("""{"description":"Original\n$marker"}""")))
     }
 
     @Test

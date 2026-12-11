@@ -11,6 +11,53 @@ import {Platform} from 'infrastructure/platform';
 import {CopyCalendarToCalendarComponent, ScheduleConflictDialogComponent} from './copy-calendar-to-calendar.component';
 
 describe('Mirror confirmation', () => {
+  it('offers copy once only for TrainingPeaks and Intervals and blocks recurring jobs', () => {
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([]), getCopyOnceDefaultWindow: () => of({startDate: '2026-11-25', endDate: '2026-12-23', timezone: 'Europe/Amsterdam'})}},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'TP to Intervals', value: Platform.DIRECTION_TP_INT}];
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('do not recreate a copy if it is later missing or deleted');
+    component.formGroup.patchValue({trainerRoadSyncMode: 'COPY_ONCE'});
+    component.syncModeChanged();
+    fixture.detectChanges();
+    expect(component.formGroup.value.horizon).toBe('custom');
+    expect(component.formGroup.value.startDate.getDate()).toBe(25);
+    expect(component.formGroup.value.endDate.getDate()).toBe(23);
+    expect(fixture.nativeElement.textContent).toContain('cannot be scheduled');
+    expect(component.formGroup.value.copyOnceMoveNotes).toBeFalse();
+    expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
+    expect(fixture.nativeElement.textContent).toContain('Allow Copy once to add a link marker to TrainingPeaks source workout descriptions');
+    expect(fixture.nativeElement.textContent).toContain('Add an Intervals.icu note when a tracked source date changes');
+    component.formGroup.patchValue({copyOnceMoveNotes: true, allowCopyOnceSourceWrite: true});
+    component.formGroup.patchValue({direction: Platform.DIRECTION_INT_TP});
+    component.directionChanged();
+    fixture.detectChanges();
+    expect(component.formGroup.value.copyOnceMoveNotes).toBeFalse();
+    expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
+    expect(fixture.nativeElement.textContent).toContain('Allow Copy once to add a link marker to Intervals.icu source workout descriptions');
+    expect(fixture.nativeElement.textContent).not.toContain('Add an Intervals.icu note when a tracked source date changes');
+    component.formGroup.patchValue({allowCopyOnceSourceWrite: true, trainerRoadSyncMode: 'ADD_MISSING'});
+    component.syncModeChanged();
+    expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
+    component.formGroup.patchValue({trainerRoadSyncMode: 'COPY_ONCE'});
+    component.syncModeChanged();
+    component.formGroup.patchValue({direction: Platform.DIRECTION_TR_INT});
+    component.directionChanged();
+    fixture.detectChanges();
+    expect(component.formGroup.value.trainerRoadSyncMode).toBe('ADD_MISSING');
+    expect(fixture.nativeElement.textContent).not.toContain('Copy once');
+    fixture.destroy();
+  });
+
   it('shows conflicting scheduled paths and a choice to cancel or continue', () => {
     TestBed.configureTestingModule({imports: [ScheduleConflictDialogComponent, NoopAnimationsModule]});
     const ref = TestBed.inject(MatDialog).open(ScheduleConflictDialogComponent, {
@@ -477,6 +524,72 @@ describe('Mirror confirmation', () => {
     expect(workoutClient.copyCalendarToCalendar).toHaveBeenCalled();
     expect(workoutClient.copyCalendarToCalendar.calls.mostRecent().args[8]).toEqual(preview.previewActions);
     expect(workoutClient.copyCalendarToCalendar.calls.mostRecent().args[9]).toEqual(preview.unidentifiedActivityDates);
+    fixture.destroy();
+  });
+
+  it('sends the optional move-note choice with both preview and confirmation', () => {
+    const preview = {copied: 0, updated: 0, removed: 0, alreadySynced: 0, skipped: 0, filteredOut: 0,
+      adopted: 0, trackedDates: 0, moveNotes: 1, startDate: '2026-11-25', endDate: '2026-12-23',
+      previewActions: [{action: 'CREATE_MOVE_NOTE', date: '2026-11-26', name: 'Workout', intervalsId: '456'}]};
+    const workoutClient = {
+      getScheduleRequests: () => of([]),
+      getCopyOnceDefaultWindow: () => of({startDate: '2026-11-25', endDate: '2026-12-23', timezone: 'Europe/Amsterdam'}),
+      previewCalendarToCalendar: jasmine.createSpy().and.returnValue(of(preview)),
+      copyCalendarToCalendar: jasmine.createSpy().and.returnValue(of(preview)),
+    };
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: WorkoutClient, useValue: workoutClient},
+        {provide: NotificationService, useValue: {success: () => {}}},
+        {provide: MatDialog, useValue: {open: () => ({afterClosed: () => of(true)})}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'TrainingPeaks to Intervals', value: Platform.DIRECTION_TP_INT}];
+    fixture.detectChanges();
+    component.formGroup.patchValue({trainerRoadSyncMode: 'COPY_ONCE'});
+    component.syncModeChanged();
+    component.formGroup.patchValue({copyOnceMoveNotes: true, allowCopyOnceSourceWrite: true});
+    component.submit();
+    expect(workoutClient.previewCalendarToCalendar.calls.mostRecent().args[8]).toBeTrue();
+    expect(workoutClient.copyCalendarToCalendar.calls.mostRecent().args[10]).toBeTrue();
+    expect(workoutClient.copyCalendarToCalendar.calls.mostRecent().args[11]).toBeTrue();
+    expect(workoutClient.copyCalendarToCalendar.calls.mostRecent().args[8]).toEqual(preview.previewActions);
+    fixture.destroy();
+  });
+
+  it('previews without source permission but does not execute even if the dialog confirms', () => {
+    const preview = {copied: 1, updated: 0, removed: 0, alreadySynced: 0, skipped: 0, filteredOut: 0,
+      startDate: '2026-11-25', endDate: '2026-12-23', previewActions: []};
+    const workoutClient = {
+      getScheduleRequests: () => of([]),
+      getCopyOnceDefaultWindow: () => of({startDate: '2026-11-25', endDate: '2026-12-23', timezone: 'Europe/Amsterdam'}),
+      previewCalendarToCalendar: jasmine.createSpy().and.returnValue(of(preview)),
+      copyCalendarToCalendar: jasmine.createSpy().and.returnValue(of(preview)),
+    };
+    const dialog = {open: jasmine.createSpy().and.returnValue({afterClosed: () => of(true)})};
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: WorkoutClient, useValue: workoutClient},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: dialog},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'TrainingPeaks to Intervals', value: Platform.DIRECTION_TP_INT}];
+    fixture.detectChanges();
+    component.formGroup.patchValue({trainerRoadSyncMode: 'COPY_ONCE'});
+    component.syncModeChanged();
+    component.submit();
+    expect(workoutClient.previewCalendarToCalendar).toHaveBeenCalled();
+    expect(dialog.open.calls.mostRecent().args[1].data.allowCopyOnceSourceWrite).toBeFalse();
+    expect(workoutClient.copyCalendarToCalendar).not.toHaveBeenCalled();
     fixture.destroy();
   });
 

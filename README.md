@@ -72,9 +72,42 @@ Existing jobs are not changed. Before adding a job, the UI warns about opposite 
 directions or different sources targeting the same destination; you may cancel or proceed. The warning
 does not coordinate other app instances or external integrations.
 
+For TrainingPeaks ↔ Intervals.icu, **Copy once** is a manual sync with a preview.
+Preview is available without source-write permission. To execute, explicitly allow Copy once to add a
+link marker to the selected source's workout descriptions. The checkbox is initially unchecked and
+is cleared when changing direction or leaving Copy once. Without permission, no sync writes occur.
+It copies new workouts, records the destination ID in the source workout's description, and leaves
+confirmed destination workouts alone. If a recorded destination is missing or moved, it is not recreated.
+Clearly identified existing matches can be recorded without changing the destination. Workouts deleted
+before copy-once history was established cannot be recognized as previously copied.
+Its default inclusive range is 14 days before and after today in the Intervals.icu athlete's
+timezone; both dates can be adjusted. Calendar listings are limited to that range, but
+known linked IDs may be looked up outside it to report moves. Nothing outside the range
+is changed. A missing or inaccessible event does not prove deletion. Unrecorded copies
+outside the range or in disabled calendars may not be discovered and may be duplicated.
+
+For TrainingPeaks → Intervals.icu, the optional move-note checkbox can add a calendar
+note on the new source date after preview confirmation. The existing workout is not
+moved or recreated. New copies and adopted matches record their source date; older
+links first require confirmation to start tracking the current date. Past moves cannot
+be inferred from mismatched dates. Notes are updated on later changes only when the
+existing note is unchanged and inside the selected range. Missing, edited, inaccessible,
+or uncertain notes are skipped for review; a failed write is kept pending and is not
+retried automatically. Note tracking relies on the local database: losing it can make
+previous notes unidentifiable and can cause duplicate notes after tracking is restarted.
+Provider writes and concurrent user edits are not atomic.
+
+Copy once stores pending operations in the local database before writing. An uncertain create or source
+note update is skipped on future previews and requires manual review; do not blindly retry it. Account
+IDs are included in the records, and a confirmed source note can still identify a copy if the local
+database is lost. Removing or overwriting both the source note and local history can cause another copy.
+The source note write is not atomic with the destination creation or with other edits. Separate app
+instances using different databases and external integrations are not coordinated. Other sync modes,
+including scheduled jobs, can still alter workouts or recreate missing ones.
+
 For TrainingPeaks to Intervals.icu Mirror, future TrainingPeaks calendar coverage has not been verified.
-If the source response omits a workout, Mirror may remove its eligible Intervals.icu counterpart.
-Review the preview carefully. TrainingPeaks Basic accounts may be unable to plan future workouts,
+Unverified source deletions are skipped rather than removing Intervals.icu events. Review the preview
+carefully. TrainingPeaks Basic accounts may be unable to plan future workouts,
 including tomorrow; Premium supports future planning.
 Past-date Mirror syncs can also change or remove eligible workouts; not all completed or paired workouts
 can be identified.
@@ -82,14 +115,21 @@ can be identified.
 For TrainerRoad to Intervals.icu or TrainingPeaks, choose one of two sync behaviours:
 
 * **Add missing only** keeps matching events and copies missing selected workouts.
-* **Mirror current TR simulation** updates changed matches, leaves unchanged workouts alone, copies missing workouts and removes stale
-  TrainerRoad events. You must explicitly allow stale workout removal before using this mode.
+* **Mirror current TR simulation** updates changed matches, leaves unchanged workouts alone and copies missing workouts.
+  Stale Intervals.icu events are skipped when source deletion cannot be verified; TrainingPeaks destinations
+  can still remove stale events. You must explicitly allow stale workout removal before using this mode.
   The confirmation is cleared when you leave Mirror mode or switch to another direction.
 
-Workouts are matched by TrainerRoad ID and day, not by name or content; ambiguous matches are skipped.
-Mirror updates or removes destination workouts with a single clear TrainerRoad ID in their
-description, regardless of who created them. An event is stale when no TrainerRoad workout with the
-same ID and day exists in the selected range, including workouts of unselected types.
+For Intervals.icu destinations, new calendar events store a versioned TrainingPeaks workout ID or
+TrainerRoad planned-activity ID in `external_id`. The workout IDs remain in the description for
+three-way sync; TrainerRoad planned-activity IDs are also included when available. Matches using a
+stable event ID can be moved even when the previous Intervals.icu date is outside the selected range.
+Legacy description-only events still match by workout ID and day; ambiguous moves and conflicting
+IDs are skipped. Existing foreign `external_id` values are preserved.
+TrainingPeaks destinations continue to match by TrainerRoad workout ID and day. IDs do not prove ownership.
+If both sides have different TrainerRoad occurrence IDs, the TrainingPeaks match is skipped and reported;
+older matches without an occurrence ID still use the workout ID and day. Skipped-event details include
+available source occurrence and destination event IDs for manual review.
 For Intervals.icu matches, it compares the event name, type and generated description (including workout
 steps). It compares the TrainerRoad start time when present, otherwise the selected default time.
 It does not compare a separately edited workout file or `workout_doc`. When neither time is set,
@@ -116,8 +156,8 @@ responses have not been verified against a disposable account.
 TrainerRoad descriptions are copied to Intervals.icu and TrainingPeaks with an appended ID marker. If a description conflicts
 with that marker, syncing fails rather than creating a workout that cannot be reliably matched.
 When copying a TrainingPeaks workout with a TrainerRoad marker to Intervals.icu, both IDs share one
-marker. Intervals.icu Mirror preserves the TrainingPeaks ID when updating the workout and can remove
-the workout if it becomes stale and removal is allowed. Conflicting or blank ID metadata is protected.
+marker. Intervals.icu Mirror preserves the TrainingPeaks ID when updating the workout. Conflicting or
+blank ID metadata is protected.
 TrainingPeaks to Intervals.icu Mirror skips matches with conflicting TrainerRoad IDs and rechecks
 those IDs before updating. For Intervals.icu sources, unselected types retain their identities for
 stale-removal checks without requiring their workout structures to be converted.
@@ -127,16 +167,17 @@ Calendar reconciliation validates outgoing additions and rechecks update targets
 It rechecks each target again immediately before updating, but remote changes or failures can still leave
 a partially applied sync. Copies
 omit an old ID belonging to the destination platform, so the newly created workout receives its own identity.
-It can overwrite or delete manual edits; an ID does not prove app ownership. If the ID is removed
-from an event's description, the app cannot recognize that event and may copy the workout again.
-Mirror can remove stale eligible events on empty days and for unselected workout types;
+It can overwrite manual edits; an ID does not prove app ownership. If both the external key and the
+description marker are removed, the app cannot recognize the event and may copy the workout again.
+For Intervals.icu destinations, unverified stale events are skipped for manual review rather than deleted.
+For TrainingPeaks destinations, Mirror can remove stale eligible events on empty days and for unselected workout types;
 other events are untouched. For all TrainerRoad calendar copies, including copies to a library,
 the TrainerRoad timeline must cover the selected range. For now, TrainerRoad calendar entries with an explicitly blank title
 and no workout ID are assumed to be rest days. Destination titles are not used for this assumption.
 This relies on TrainerRoad's unofficial format and may change; a missing title is not treated as blank.
 For Add missing and Mirror, other TrainerRoad activities without a workout ID are reported for manual review.
-They do not prevent stale removal in Mirror mode. An unidentified or moved TrainerRoad workout can therefore
-cause its marked destination workout to be considered stale; review the preview before syncing.
+They do not prevent stale removal in TrainingPeaks Mirror mode. An unidentified or moved TrainerRoad workout
+can therefore cause its marked TrainingPeaks counterpart to be considered stale; review the preview.
 Other calendar copies stop if such activities are present, instead of silently omitting them.
 Workouts with an interval whose starting power target is unavailable also stop the copy rather than
 substituting 0% FTP.
@@ -145,7 +186,9 @@ steps within one FTP percentage point of each sample. Incomplete samples stop th
 provider returns no samples, the app logs a warning and uses interval targets; that fallback
 cannot preserve an unknown profile. The app does not enforce a Garmin step limit, and destination
 services may apply their own limits and target ranges.
-Activities outside the range are ignored.
+For Intervals.icu destinations, reconciliation searches the calendar outside the selected range to
+find existing events. A matching event can be updated or moved from outside that range. Blind copies
+with duplicate checking disabled do not perform this protection.
 Choose 2 days (the recommended default), 7 days,
 4 weeks (all including today), or a custom range. TrainerRoad's simulated plans may change.
 Manual sync previews the affected workouts and identifies existing or unchanged matches by date, name,

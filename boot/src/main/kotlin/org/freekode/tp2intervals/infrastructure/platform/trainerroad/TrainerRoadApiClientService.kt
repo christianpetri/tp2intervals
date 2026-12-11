@@ -5,6 +5,7 @@ import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.TrainerRoadReconciliationSource
+import org.freekode.tp2intervals.domain.workout.SourceEventKey
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.activity.TrainerRoadActivityDTO
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.activity.TrainerRoadActivityMapper
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration.TrainerRoadConfigurationRepository
@@ -71,7 +72,12 @@ class TrainerRoadApiClientService(
                 if (requireCompleteTimeline && workout.details.externalData.trainerRoadId != id) {
                     throw PlatformException(Platform.TRAINER_ROAD, "TrainerRoad returned a workout with an unexpected ID; no workouts were deleted")
                 }
-                workout.withDate(plannedActivity.date.toLocalDate()).withStartTime(plannedActivity.timeOfDay)
+                val data = workout.details.externalData.withTrainerRoadActivity(plannedActivity.id)
+                if (SourceEventKey.from(Platform.TRAINER_ROAD, data) == null) {
+                    throw PlatformException(Platform.TRAINER_ROAD, "A planned TrainerRoad workout has an invalid activity ID; no workouts were changed")
+                }
+                workout.copy(details = workout.details.copy(externalData = data))
+                    .withDate(plannedActivity.date.toLocalDate()).withStartTime(plannedActivity.timeOfDay)
             }
         return TrainerRoadReconciliationSource(workouts, unidentified.map { it.date.toLocalDate() })
     }

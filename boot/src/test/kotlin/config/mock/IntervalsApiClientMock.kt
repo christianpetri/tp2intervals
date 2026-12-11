@@ -11,6 +11,8 @@ import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.Cr
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.IntervalsEventDTO
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.IntervalsEventIdentityDTO
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.EventWriteResponseDTO
+import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.UpdateEventDescriptionRequestDTO
+import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.UpdateCopyOnceNoteRequestDTO
 import org.springframework.web.multipart.MultipartFile
 
 class IntervalsApiClientMock(
@@ -34,6 +36,14 @@ class IntervalsApiClientMock(
     }
 
     override fun updateEvent(athleteId: String, eventId: String, request: CreateEventRequestDTO): EventWriteResponseDTO? {
+        TODO("Not yet implemented")
+    }
+
+    override fun updateEventDescription(athleteId: String, eventId: String, request: UpdateEventDescriptionRequestDTO): EventWriteResponseDTO? {
+        TODO("Not yet implemented")
+    }
+
+    override fun updateCopyOnceNote(athleteId: String, eventId: String, request: UpdateCopyOnceNoteRequestDTO): EventWriteResponseDTO? {
         TODO("Not yet implemented")
     }
 

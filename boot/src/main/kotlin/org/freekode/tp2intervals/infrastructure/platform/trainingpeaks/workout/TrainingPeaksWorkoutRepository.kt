@@ -8,8 +8,10 @@ import org.freekode.tp2intervals.domain.librarycontainer.LibraryContainer
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.WorkoutRepository
+import org.freekode.tp2intervals.domain.workout.CopyOnceMarker
 import org.freekode.tp2intervals.infrastructure.CatchFeignException
 import org.freekode.tp2intervals.infrastructure.PlatformException
+import org.freekode.tp2intervals.infrastructure.TrainerRoadOccurrenceConflictException
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.TrainingPeaksApiClient
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.TrainingPeaksReconciliationApiClient
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.configuration.TrainingPeaksConfigurationRepository
@@ -46,6 +48,48 @@ class TrainingPeaksWorkoutRepository(
     private val log = LoggerFactory.getLogger(this.javaClass)
 
     override fun platform() = Platform.TRAINING_PEAKS
+
+    override fun calendarAccountId(): String = trainingPeaksUserRepository.getUser().userId
+
+    override fun getWorkoutLocation(id: String): LocalDate? {
+        val data = try {
+            reconciliationApiClient.getWorkout(calendarAccountId(), id)
+        } catch (e: feign.FeignException.NotFound) {
+            return null
+        }
+        val workout = toReconciliationWorkout(data)
+        if (workout.details.externalData.trainingPeaksId != id || workout.date == null) {
+            throw PlatformException(Platform.TRAINING_PEAKS, "The linked workout could not be verified")
+        }
+        return workout.date
+    }
+
+    override fun createCopyOnceWorkout(sourcePlatform: Platform, workout: Workout): String {
+        val accountId = calendarAccountId()
+        val response = reconciliationApiClient.createWorkout(accountId, createRequest(accountId, workout, sourcePlatform))
+        return response.path("workoutId").asText().takeIf { (it.toLongOrNull() ?: 0) > 0 }
+            ?: throw PlatformException(Platform.TRAINING_PEAKS, "TrainingPeaks did not confirm the workout ID; review before retrying")
+    }
+
+    override fun appendCopyOnceMarker(workout: Workout, marker: CopyOnceMarker) {
+        val id = workout.details.externalData.trainingPeaksId
+            ?: throw PlatformException(Platform.TRAINING_PEAKS, "Cannot record a copy without a workout ID")
+        val accountId = calendarAccountId()
+        val current = reconciliationApiClient.getWorkout(accountId, id)
+        val currentWorkout = toReconciliationWorkout(current)
+        if (currentWorkout.protectedFromTrainerRoadSync || currentWorkout.date != workout.date ||
+            currentWorkout.details.externalData.trainingPeaksId != id ||
+            currentWorkout.details.description != workout.details.description) {
+            throw PlatformException(Platform.TRAINING_PEAKS, "The source workout changed; review before retrying")
+        }
+        val description = listOfNotNull(currentWorkout.details.description?.takeIf { it.isNotEmpty() }, marker.toString()).joinToString("\n")
+        current.put("description", description)
+        val response = reconciliationApiClient.updateWorkout(accountId, id, current)
+        val verified = reconciliationApiClient.getWorkout(accountId, id)
+        if (response.path("workoutId").asText() != id || verified.path("description").asText() != description) {
+            throw PlatformException(Platform.TRAINING_PEAKS, "Could not verify the source copy record; review before retrying")
+        }
+    }
 
     @CatchFeignException(platform = Platform.TRAINING_PEAKS)
     override fun saveWorkoutsToCalendar(workouts: List<Workout>) {
@@ -188,6 +232,10 @@ class TrainingPeaksWorkoutRepository(
             fresh.details.externalData.trainingPeaksId != id) {
             throw PlatformException(Platform.TRAINING_PEAKS, "The workout changed or was completed; preview again before syncing")
         }
+        if (sourcePlatform == Platform.TRAINER_ROAD &&
+            source.details.externalData.hasConflictingTrainerRoadActivityId(fresh.details.externalData)) {
+            throw TrainerRoadOccurrenceConflictException(requireNotNull(fresh.details.externalData.trainerRoadActivityId))
+        }
         if (source.structure == null && fresh.structure != null) {
             throw PlatformException(
                 Platform.TRAINING_PEAKS,
@@ -201,14 +249,19 @@ class TrainingPeaksWorkoutRepository(
     private fun preserveIntervalsIdentity(source: Workout, target: Workout, sourcePlatform: Platform): Workout {
         if (sourcePlatform != Platform.TRAINER_ROAD) return source
         val targetData = target.details.externalData
-        val intervalsId = targetData.intervalsId ?: return source
-        val sourceId = source.details.externalData.intervalsId
+        val sourceData = source.details.externalData
+        val activityId = sourceData.trainerRoadActivityId ?: targetData.trainerRoadActivityId
+        val intervalsId = targetData.intervalsId
+        if (intervalsId == null) {
+            return source.copy(details = source.details.copy(externalData = sourceData.copy(trainerRoadActivityId = activityId)))
+        }
+        val sourceId = sourceData.intervalsId
         if (!targetData.hasClearId(Platform.INTERVALS, target.details.description) ||
             (sourceId != null && sourceId != intervalsId)) {
             throw PlatformException(Platform.TRAINING_PEAKS, "The workout has a conflicting or unclear Intervals.icu ID; review it before syncing")
         }
         return source.copy(details = source.details.copy(
-            externalData = source.details.externalData.withIntervals(intervalsId),
+            externalData = sourceData.copy(intervalsId = intervalsId, trainerRoadActivityId = activityId),
         ))
     }
 

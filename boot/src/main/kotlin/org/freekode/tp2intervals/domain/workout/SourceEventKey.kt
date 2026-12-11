@@ -1,0 +1,30 @@
+package org.freekode.tp2intervals.domain.workout
+
+import org.freekode.tp2intervals.domain.ExternalData
+import org.freekode.tp2intervals.domain.Platform
+
+data class SourceEventKey private constructor(val platform: Platform, val id: String) {
+    override fun toString(): String = "tp2i:v1:${if (platform == Platform.TRAINER_ROAD) "tr" else "tp"}:$id"
+
+    companion object {
+        private val pattern = Regex("""tp2i:v1:(tr|tp):([A-Za-z0-9-]{1,128})""")
+
+        fun parse(value: String?): SourceEventKey? {
+            val match = value?.let { pattern.matchEntire(it) } ?: return null
+            return SourceEventKey(
+                if (match.groupValues[1] == "tr") Platform.TRAINER_ROAD else Platform.TRAINING_PEAKS,
+                match.groupValues[2],
+            )
+        }
+
+        fun from(platform: Platform, data: ExternalData): SourceEventKey? {
+            val id = when (platform) {
+                Platform.TRAINER_ROAD -> data.trainerRoadActivityId
+                Platform.TRAINING_PEAKS -> data.trainingPeaksId
+                else -> null
+            } ?: return null
+            val key = SourceEventKey(platform, id)
+            return key.takeIf { parse(it.toString()) == it }
+        }
+    }
+}

@@ -72,13 +72,24 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).not.toContain('987');
   });
 
-  it('shows only the TrainerRoad ID for skipped workouts', () => {
+  it('shows available event identities for skipped workouts', () => {
     const text = describeSkippedWorkout({date: '2026-11-28', name: 'Workout', trainerRoadId: '123',
-      intervalsIds: ['456'], trainingPeaksIds: ['789'], reason: 'PROTECTED_EVENT'});
+      sourceEventId: 'source', targetEventIds: ['target'], intervalsIds: ['456'],
+      trainingPeaksIds: ['789'], reason: 'PROTECTED_EVENT'});
     expect(text).toContain('TrainerRoad ID: 123');
     expect(text).toContain('destination workout needs review; check its TrainerRoad ID and workout details');
-    expect(text).not.toContain('456');
-    expect(text).not.toContain('789');
+    expect(text).toContain('Source TrainerRoad occurrence ID: source');
+    expect(text).toContain('Destination TrainerRoad occurrence ID: target');
+    expect(text).toContain('Intervals.icu event ID: 456');
+    expect(text).toContain('TrainingPeaks workout ID: 789');
+  });
+
+  it('handles older skipped results with no optional event identities', () => {
+    const text = describeSkippedWorkout({date: '2026-11-28', name: 'Workout', trainerRoadId: '123',
+      intervalsIds: [], reason: 'UNVERIFIED_SOURCE_DELETION'});
+    expect(text).toContain('TrainerRoad ID: 123');
+    expect(text).toContain('source deletion cannot be verified');
+    expect(text).not.toContain('undefined');
   });
 
   it('asks for review when entries are skipped', () => {
@@ -90,5 +101,60 @@ describe('SyncPreviewDialogComponent', () => {
     const text = describeSkippedWorkout({date: '2026-11-28', name: 'Workout', sourcePlatform: 'TRAINING_PEAKS',
       sourceId: '123', intervalsIds: ['456'], reason: 'CONFLICTING_TRAINERROAD_ID'});
     expect(text).toContain('TrainingPeaks and Intervals.icu have conflicting TrainerRoad IDs');
+  });
+
+  it('lets the user confirm adoption and explains missing copies', () => {
+    const text = render({
+      ...preview, trainerRoadSyncMode: 'COPY_ONCE', allowCopyOnceSourceWrite: true, adopted: 1, skipped: 1,
+      skippedWorkouts: [{date: '2026-11-24', name: 'Missing', sourcePlatform: 'TRAINING_PEAKS',
+        sourceId: '123', intervalsIds: [], reason: 'COPY_ONCE_MISSING'}],
+      previewActions: [{action: 'ADOPT', date: '2026-11-24', name: 'Existing',
+        sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456'}],
+    });
+    expect(text).toContain('Record existing matches: 1');
+    expect(text).toContain('ADOPT: 2026-11-24 - Existing');
+    expect(text).toContain('previous copy was not found or is not accessible; it will not be recreated');
+    expect(text).toContain('Sync workouts');
+  });
+
+  it('disables copy once confirmation without source-write permission', () => {
+    TestBed.configureTestingModule({
+      imports: [SyncPreviewDialogComponent],
+      providers: [
+        {provide: MAT_DIALOG_DATA, useValue: {...preview, trainerRoadSyncMode: 'COPY_ONCE', copied: 1}},
+        {provide: MatDialogRef, useValue: {close: () => {}}},
+      ],
+    });
+    const fixture = TestBed.createComponent(SyncPreviewDialogComponent);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('allow Copy once to write a link marker');
+    expect((fixture.nativeElement.querySelectorAll('button')[1] as HTMLButtonElement).disabled).toBeTrue();
+  });
+
+  it('groups known outside-window links separately with their observed dates', () => {
+    const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', skipped: 1,
+      skippedWorkouts: [{date: '2026-11-24', name: 'Moved', sourcePlatform: 'TRAINING_PEAKS',
+        sourceId: '123', intervalsIds: ['456'], outsideDate: '2026-12-02', reason: 'COPY_ONCE_TARGET_OUTSIDE_WINDOW'}]});
+    expect(text).toContain('Outside window');
+    expect(text).toContain('linked destination is outside the window on 2026-12-02');
+    expect(text).toContain('it will not be changed');
+  });
+
+  it('allows confirmation when a move note is the only change', () => {
+    const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', moveNotes: 1,
+      previewActions: [{action: 'CREATE_MOVE_NOTE', date: '2026-11-25', name: 'Moved',
+        sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456',
+        previousDate: '2026-11-24', targetDate: '2026-11-24'}]});
+    expect(text).toContain('ADD INTERVALS.ICU NOTE: 2026-11-25 - Moved');
+    expect(text).toContain('source was 2026-11-24; copy remains 2026-11-24');
+    expect(text).toContain('Sync workouts');
+  });
+
+  it('allows confirmation when starting date tracking is the only change', () => {
+    const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', trackedDates: 1,
+      previewActions: [{action: 'TRACK_COPY_ONCE_DATE', date: '2026-11-25', name: 'Existing',
+        sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456'}]});
+    expect(text).toContain('START TRACKING SOURCE DATE: 2026-11-25 - Existing');
+    expect(text).toContain('Sync workouts');
   });
 });

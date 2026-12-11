@@ -4,6 +4,8 @@ import org.freekode.tp2intervals.app.workout.CopyFromCalendarToCalendarRequest
 import org.freekode.tp2intervals.app.workout.CopyFromCalendarToLibraryRequest
 import org.freekode.tp2intervals.app.workout.CopyFromLibraryToLibraryRequest
 import org.freekode.tp2intervals.app.workout.CopyWorkoutsResponse
+import org.freekode.tp2intervals.app.workout.CopyOnceService
+import org.freekode.tp2intervals.app.workout.CopyOnceService.CopyOnceDefaultWindow
 import org.freekode.tp2intervals.app.workout.WorkoutService
 import org.freekode.tp2intervals.domain.Platform
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -16,7 +18,11 @@ import org.springframework.web.bind.annotation.RestController
 @RestController
 class WorkoutController(
     private val workoutService: WorkoutService,
+    private val copyOnceService: CopyOnceService,
 ) {
+    @GetMapping("/api/workout/copy-once/default-window")
+    fun copyOnceDefaultWindow(): CopyOnceDefaultWindow = copyOnceService.defaultWindow()
+
     @PostMapping("/api/workout/copy-calendar-to-calendar")
     fun copyWorkoutsFromCalendarToCalendar(@RequestBody request: CopyFromCalendarToCalendarRequest): CopyWorkoutsResponse {
         return workoutService.copyWorkoutsC2C(request)

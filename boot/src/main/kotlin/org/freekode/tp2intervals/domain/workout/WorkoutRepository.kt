@@ -1,6 +1,7 @@
 package org.freekode.tp2intervals.domain.workout
 
 import java.time.LocalDate
+import java.time.ZoneId
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.TrainingType
@@ -11,8 +12,48 @@ data class TrainerRoadReconciliationSource(
     val unidentifiedActivityDates: List<LocalDate>,
 )
 
+data class CopyOnceCalendarNote(
+    val id: String,
+    val date: LocalDate,
+    val name: String,
+    val description: String?,
+    val externalId: String?,
+)
+
 interface WorkoutRepository {
     fun platform(): Platform
+
+    fun calendarAccountId(): String {
+        throw UnsupportedOperationException("Calendar account identity is not supported for ${platform()}")
+    }
+
+    fun calendarTimeZone(): ZoneId {
+        throw UnsupportedOperationException("Calendar timezone is not supported for ${platform()}")
+    }
+
+    fun getWorkoutLocation(id: String): LocalDate? {
+        throw UnsupportedOperationException("Calendar lookup by ID is not supported for ${platform()}")
+    }
+
+    fun getCopyOnceNote(id: String): CopyOnceCalendarNote? {
+        throw UnsupportedOperationException("Copy-once notes are not supported for ${platform()}")
+    }
+
+    fun createCopyOnceNote(date: LocalDate, name: String, description: String, externalId: String): String {
+        throw UnsupportedOperationException("Copy-once notes are not supported for ${platform()}")
+    }
+
+    fun updateCopyOnceNote(id: String, date: LocalDate, description: String) {
+        throw UnsupportedOperationException("Copy-once notes are not supported for ${platform()}")
+    }
+
+    fun createCopyOnceWorkout(sourcePlatform: Platform, workout: Workout): String {
+        throw UnsupportedOperationException("Copy once is not supported for ${platform()}")
+    }
+
+    fun appendCopyOnceMarker(workout: Workout, marker: CopyOnceMarker) {
+        throw UnsupportedOperationException("Copy-once records are not supported for ${platform()}")
+    }
 
     fun getWorkoutsFromCalendar(startDate: LocalDate, endDate: LocalDate): List<Workout>
 
@@ -61,6 +102,8 @@ interface WorkoutRepository {
     fun getWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> {
         throw UnsupportedOperationException("Calendar reconciliation is not supported for ${platform()}")
     }
+
+    fun getOtherWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> = emptyList()
 
     fun getWorkoutsForReconciliationSource(startDate: LocalDate, endDate: LocalDate, types: List<TrainingType>): List<Workout> =
         getWorkoutsForReconciliation(startDate, endDate)

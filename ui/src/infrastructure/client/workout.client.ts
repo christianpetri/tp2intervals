@@ -11,14 +11,18 @@ export class WorkoutClient {
   constructor(private httpClient: HttpClient) {
   }
 
-  copyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, expectedActions = null, expectedUnidentifiedActivityDates = null): Observable<any> {
-    return this.httpClient
-      .post(`/api/workout/copy-calendar-to-calendar`, {startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, expectedActions, expectedUnidentifiedActivityDates, ...platformDirection})
+  getCopyOnceDefaultWindow(): Observable<{startDate: string, endDate: string, timezone: string}> {
+    return this.httpClient.get<{startDate: string, endDate: string, timezone: string}>(`/api/workout/copy-once/default-window`)
   }
 
-  previewCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection): Observable<any> {
+  copyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, expectedActions = null, expectedUnidentifiedActivityDates = null, copyOnceMoveNotes = false, allowCopyOnceSourceWrite = false): Observable<any> {
     return this.httpClient
-      .post(`/api/workout/copy-calendar-to-calendar/preview`, {startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, ...platformDirection})
+      .post(`/api/workout/copy-calendar-to-calendar`, {startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, expectedActions, expectedUnidentifiedActivityDates, copyOnceMoveNotes, allowCopyOnceSourceWrite, ...platformDirection})
+  }
+
+  previewCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, copyOnceMoveNotes = false): Observable<any> {
+    return this.httpClient
+      .post(`/api/workout/copy-calendar-to-calendar/preview`, {startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, copyOnceMoveNotes, ...platformDirection})
   }
 
   copyCalendarToLibrary(name, startDate, endDate, types, platformDirection, isPlan): Observable<any> {

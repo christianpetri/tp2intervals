@@ -13,6 +13,8 @@ import org.springframework.cache.CacheManager
 import org.springframework.cache.annotation.CacheConfig
 import org.springframework.cache.annotation.Cacheable
 import org.springframework.stereotype.Service
+import java.time.DateTimeException
+import java.time.ZoneId
 
 @Service
 @CacheConfig(cacheNames = ["platformInfoCache"])
@@ -59,6 +61,19 @@ class IntervalsConfigurationRepository(
             throw PlatformException(platform(), "Access to the platform is not configured")
         }
         return IntervalsConfiguration(config)
+    }
+
+    @CatchFeignException(platform = Platform.INTERVALS)
+    fun calendarTimeZone(): ZoneId {
+        val config = getConfiguration()
+        val athlete = validateAthlete(config.apiKey, config.athleteId)
+        val timezone = (athlete["timezone"] as? String)?.takeIf { it.isNotBlank() }
+            ?: throw PlatformException(Platform.INTERVALS, "The athlete timezone is unavailable; select a date range manually")
+        return try {
+            ZoneId.of(timezone)
+        } catch (e: DateTimeException) {
+            throw PlatformException(Platform.INTERVALS, "The athlete timezone is invalid; select a date range manually")
+        }
     }
 
     @CatchFeignException(platform = Platform.INTERVALS)

@@ -35,7 +35,7 @@ class ToIntervalsWorkoutConverter {
         return request
     }
 
-    fun createEventRequestDTO(workout: Workout): CreateEventRequestDTO {
+    fun createEventRequestDTO(workout: Workout, externalId: String? = null): CreateEventRequestDTO {
         val workoutString = getWorkoutString(workout)
         val externalData = workout.details.externalData.copy(intervalsId = null)
         val description = getDescription(workout, workoutString, externalData)
@@ -49,7 +49,8 @@ class ToIntervalsWorkoutConverter {
             workout.details.name,
             IntervalsTrainingTypeMapper.getByTrainingType(workout.details.type),
             "WORKOUT",
-            description
+            description,
+            externalId,
         )
     }
 

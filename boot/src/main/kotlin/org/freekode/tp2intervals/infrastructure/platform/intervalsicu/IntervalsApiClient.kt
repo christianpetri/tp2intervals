@@ -6,6 +6,8 @@ import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.Cr
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.IntervalsEventDTO
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.IntervalsEventIdentityDTO
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.EventWriteResponseDTO
+import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.UpdateEventDescriptionRequestDTO
+import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.UpdateCopyOnceNoteRequestDTO
 import org.springframework.cloud.openfeign.FeignClient
 import org.springframework.http.MediaType
 import org.springframework.web.bind.annotation.GetMapping
@@ -43,6 +45,20 @@ interface IntervalsApiClient {
         @PathVariable athleteId: String,
         @PathVariable eventId: String,
         @RequestBody request: CreateEventRequestDTO,
+    ): EventWriteResponseDTO?
+
+    @PutMapping("/api/v1/athlete/{athleteId}/events/{eventId}")
+    fun updateEventDescription(
+        @PathVariable athleteId: String,
+        @PathVariable eventId: String,
+        @RequestBody request: UpdateEventDescriptionRequestDTO,
+    ): EventWriteResponseDTO?
+
+    @PutMapping("/api/v1/athlete/{athleteId}/events/{eventId}")
+    fun updateCopyOnceNote(
+        @PathVariable athleteId: String,
+        @PathVariable eventId: String,
+        @RequestBody request: UpdateCopyOnceNoteRequestDTO,
     ): EventWriteResponseDTO?
 
     @DeleteMapping("/api/v1/athlete/{athleteId}/events/{eventId}")
@@ -89,4 +105,15 @@ interface IntervalsApiClient {
         @PathVariable name: String,
         @RequestPart("file") file: MultipartFile
     ): CreateActivityResponseDTO
+}
+
+@FeignClient(
+    value = "IntervalsEventLookupClient",
+    url = "\${app.intervals.api-url}",
+    primary = false,
+    configuration = [IntervalsApiClientConfig::class]
+)
+interface IntervalsEventLookupClient {
+    @GetMapping("/api/v1/athlete/{athleteId}/events/{eventId}")
+    fun getEvent(@PathVariable athleteId: String, @PathVariable eventId: String): IntervalsEventIdentityDTO
 }

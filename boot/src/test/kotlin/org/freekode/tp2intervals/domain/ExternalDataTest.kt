@@ -5,6 +5,16 @@ import org.junit.jupiter.api.Test
 
 class ExternalDataTest {
     @Test
+    fun `preserves and validates TrainerRoad occurrence metadata`() {
+        val data = ExternalData.empty().withTrainerRoadActivity("event-1")
+        val description = "Workout\n${data.toSimpleString()}"
+        Assertions.assertEquals(data, ExternalData.empty().fromSimpleString(description))
+        Assertions.assertTrue(data.hasClearTrainerRoadActivityId(description))
+        Assertions.assertEquals("Workout\n\n", data.descriptionWithoutMetadata(description))
+        Assertions.assertNull(data.descriptionWithoutMetadata("$description\ntrainerRoadActivityId=other"))
+    }
+
+    @Test
     fun `removes generated multi-id metadata without discarding following text`() {
         val data = ExternalData.empty().withTrainingPeaks("222").withTrainerRoad("333")
         val description = "Workout\n${data.toSimpleString()}\nAdditional text"
