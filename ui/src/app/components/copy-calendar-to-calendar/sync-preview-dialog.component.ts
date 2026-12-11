@@ -70,7 +70,6 @@ export interface SyncPreview {
   adopted?: number;
   trackedDates?: number;
   moveNotes?: number;
-  allowCopyOnceSourceWrite?: boolean;
   unidentifiedActivityDates?: string[];
   skippedWorkouts?: SkippedSyncWorkout[];
   matchedWorkouts?: MatchedSyncWorkout[];
@@ -134,15 +133,12 @@ export interface SyncPreview {
       @if (hasChanges) {
         <p>If the list of actions or, in Mirror mode, the dates requiring manual review change before confirmation, sync stops and you can preview again. This check does not compare every workout detail.</p>
         <p>If sync fails, some earlier changes may already have succeeded.</p>
-        @if (data.trainerRoadSyncMode === 'COPY_ONCE' && !data.allowCopyOnceSourceWrite) {
-          <p>To sync, close this preview and allow Copy once to write a link marker to source workout descriptions.</p>
-        }
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button [mat-dialog-close]="false" cdkFocusInitial>{{hasChanges ? 'Cancel' : 'Close'}}</button>
       @if (hasChanges) {
-        <button mat-raised-button color="primary" [disabled]="data.trainerRoadSyncMode === 'COPY_ONCE' && !data.allowCopyOnceSourceWrite" [mat-dialog-close]="true">Sync workouts</button>
+        <button mat-raised-button color="primary" [mat-dialog-close]="true">Sync workouts</button>
       }
     </mat-dialog-actions>
   `

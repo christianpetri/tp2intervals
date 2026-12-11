@@ -71,8 +71,8 @@
         </mat-radio-button>
         <p *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE'" class="sync-hint">Manual preview only. Existing linked copies outside the selected range are checked by ID but never changed. Missing copies and uncertain writes are skipped for review. Unrecorded copies outside the range or in disabled calendars may be duplicated. Other sync modes can still change workouts.</p>
         <div *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE'">
-          <mat-checkbox formControlName="allowCopyOnceSourceWrite">Allow Copy once to add a link marker to {{sourcePlatformTitle(direction.value)}} source workout descriptions</mat-checkbox>
-          <p class="sync-hint">Required to sync, not to preview. The marker helps remember the copy if it is deleted or the local database is lost. Existing source descriptions are preserved.</p>
+          <mat-checkbox formControlName="allowCopyOnceSourceWrite">Also add a link marker to {{sourcePlatformTitle(direction.value)}} source workout descriptions</mat-checkbox>
+          <p class="sync-hint">Optional. Without this, the source is read-only and Copy once relies on the local database. Back it up: losing it or restoring an older backup can cause duplicates. The marker is added only when a new copy or existing match is recorded, not to previously recorded links.</p>
         </div>
         <div *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && direction.value.sourcePlatform === Platform.TRAINING_PEAKS.key && direction.value.targetPlatform === Platform.INTERVALS.key">
           <mat-checkbox formControlName="copyOnceMoveNotes">Add an Intervals.icu note when a tracked source date changes</mat-checkbox>

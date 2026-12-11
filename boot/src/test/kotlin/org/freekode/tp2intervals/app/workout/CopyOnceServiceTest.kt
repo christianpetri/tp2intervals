@@ -42,29 +42,82 @@ class CopyOnceServiceTest {
     }
 
     @Test
-    fun `preview is read only and execution requires explicit source write permission`() {
+    fun `copy once without a source marker uses ledger in both directions`() {
         for ((sourcePlatform, targetPlatform) in listOf(
             Platform.TRAINING_PEAKS to Platform.INTERVALS,
             Platform.INTERVALS to Platform.TRAINING_PEAKS,
         )) {
-            val source = FakeRepository(sourcePlatform, "source-$sourcePlatform")
+            val source = FakeRepository(sourcePlatform, "source-$sourcePlatform").apply { failMarker = true }
             val target = FakeRepository(targetPlatform, "target-$targetPlatform")
             source.workouts.add(workout(sourcePlatform, "101", "Original"))
             val service = CopyOnceService(listOf(source, target), jdbc)
             val request = request(sourcePlatform, targetPlatform).copy(allowCopyOnceSourceWrite = false)
             val preview = service.preview(request)
             assertEquals(1, preview.copied)
-            val error = assertThrows(PlatformException::class.java) {
-                service.execute(request.copy(expectedActions = preview.previewActions))
-            }
-            assertTrue(error.message!!.contains("permission"))
-            assertEquals(0, target.createCount)
             assertEquals("Original", source.workouts.single().details.description)
             assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM copy_once_records", Int::class.java))
-            service.execute(request.copy(allowCopyOnceSourceWrite = true, expectedActions = preview.previewActions))
+            service.execute(request.copy(expectedActions = preview.previewActions))
+            assertEquals(1, target.createCount)
+            assertEquals("Original", source.workouts.single().details.description)
+            assertEquals("CONFIRMED", jdbc.queryForObject("SELECT state FROM copy_once_records", String::class.java))
+            assertEquals(1, service.preview(request).alreadySynced)
+            target.workouts.clear()
+            val missing = service.preview(request)
+            assertEquals(0, missing.copied)
+            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, missing.skippedWorkouts.single().reason)
+            service.execute(request.copy(expectedActions = missing.previewActions))
             assertEquals(1, target.createCount)
             jdbc.update("DELETE FROM copy_once_records")
         }
+    }
+
+    @Test
+    fun `existing match can be recorded without changing the source`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp").apply { failMarker = true }
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+        val preview = service.preview(request)
+        assertEquals(1, preview.adopted)
+        service.execute(request.copy(expectedActions = preview.previewActions))
+        assertEquals("Original", source.workouts.single().details.description)
+        assertEquals(1, service.preview(request).alreadySynced)
+        assertEquals(0, target.createCount)
+    }
+
+    @Test
+    fun `a source marker conflicting with a local-only record remains uncertain`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+        service.execute(request.copy(expectedActions = service.preview(request).previewActions))
+        val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "999")
+        source.workouts[0] = workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker")
+        val preview = service.preview(request)
+        assertEquals(0, preview.copied)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
+    }
+
+    @Test
+    fun `uncertain local-only creation remains pending and is not retried`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp").apply { failMarker = true }
+        val target = FakeRepository(Platform.INTERVALS, "icu").apply { failAfterCreate = true }
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+        assertThrows(PlatformException::class.java) {
+            service.execute(request.copy(expectedActions = service.preview(request).previewActions))
+        }
+        val preview = service.preview(request)
+        assertEquals(0, preview.copied)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
+        assertEquals("PENDING", jdbc.queryForObject("SELECT state FROM copy_once_records", String::class.java))
+        assertEquals("Original", source.workouts.single().details.description)
+        assertEquals(1, target.createCount)
     }
 
     @Test
@@ -323,7 +376,7 @@ class CopyOnceServiceTest {
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
         val service = CopyOnceService(listOf(source, target), jdbc)
         val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(
-            endDate = date.plusDays(5), copyOnceMoveNotes = true,
+            endDate = date.plusDays(5), copyOnceMoveNotes = true, allowCopyOnceSourceWrite = false,
         )
         service.execute(request.copy(expectedActions = service.preview(request).previewActions))
         val originalCopy = target.workouts.single()

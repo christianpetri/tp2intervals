@@ -73,10 +73,10 @@ directions or different sources targeting the same destination; you may cancel o
 does not coordinate other app instances or external integrations.
 
 For TrainingPeaks ↔ Intervals.icu, **Copy once** is a manual sync with a preview.
-Preview is available without source-write permission. To execute, explicitly allow Copy once to add a
-link marker to the selected source's workout descriptions. The checkbox is initially unchecked and
-is cleared when changing direction or leaving Copy once. Without permission, no sync writes occur.
-It copies new workouts, records the destination ID in the source workout's description, and leaves
+Source workouts are read-only by default. An optional checkbox allows adding a link marker to the
+source description when creating a copy or recording an existing match; it is initially unchecked,
+is cleared when changing direction or leaving Copy once, and does not add markers to previously recorded links.
+Copy once always records the destination ID in the local database and leaves
 confirmed destination workouts alone. If a recorded destination is missing or moved, it is not recreated.
 Clearly identified existing matches can be recorded without changing the destination. Workouts deleted
 before copy-once history was established cannot be recognized as previously copied.
@@ -99,9 +99,11 @@ Provider writes and concurrent user edits are not atomic.
 
 Copy once stores pending operations in the local database before writing. An uncertain create or source
 note update is skipped on future previews and requires manual review; do not blindly retry it. Account
-IDs are included in the records, and a confirmed source note can still identify a copy if the local
-database is lost. Removing or overwriting both the source note and local history can cause another copy.
-The source note write is not atomic with the destination creation or with other edits. Separate app
+IDs are included in the records. There is currently no built-in manual repair action for unresolved records.
+Back up the database: losing it or restoring an older backup can cause
+another copy. If enabled, a confirmed source marker can help identify a copy after database loss, but
+cannot recover every uncertain write. The source marker write is not atomic with the destination creation
+or with other edits. Separate app
 instances using different databases and external integrations are not coordinated. Other sync modes,
 including scheduled jobs, can still alter workouts or recreate missing ones.
 

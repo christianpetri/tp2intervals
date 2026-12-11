@@ -105,7 +105,7 @@ describe('SyncPreviewDialogComponent', () => {
 
   it('lets the user confirm adoption and explains missing copies', () => {
     const text = render({
-      ...preview, trainerRoadSyncMode: 'COPY_ONCE', allowCopyOnceSourceWrite: true, adopted: 1, skipped: 1,
+      ...preview, trainerRoadSyncMode: 'COPY_ONCE', adopted: 1, skipped: 1,
       skippedWorkouts: [{date: '2026-11-24', name: 'Missing', sourcePlatform: 'TRAINING_PEAKS',
         sourceId: '123', intervalsIds: [], reason: 'COPY_ONCE_MISSING'}],
       previewActions: [{action: 'ADOPT', date: '2026-11-24', name: 'Existing',
@@ -117,7 +117,7 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).toContain('Sync workouts');
   });
 
-  it('disables copy once confirmation without source-write permission', () => {
+  it('allows copy once confirmation with a read-only source', () => {
     TestBed.configureTestingModule({
       imports: [SyncPreviewDialogComponent],
       providers: [
@@ -127,8 +127,7 @@ describe('SyncPreviewDialogComponent', () => {
     });
     const fixture = TestBed.createComponent(SyncPreviewDialogComponent);
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('allow Copy once to write a link marker');
-    expect((fixture.nativeElement.querySelectorAll('button')[1] as HTMLButtonElement).disabled).toBeTrue();
+    expect((fixture.nativeElement.querySelectorAll('button')[1] as HTMLButtonElement).disabled).toBeFalse();
   });
 
   it('groups known outside-window links separately with their observed dates', () => {

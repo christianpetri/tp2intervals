@@ -155,6 +155,62 @@ class IntervalsApiClientIT {
     }
 
     @Test
+    fun `copy once to Intervals keeps TrainingPeaks source read only without marker permission`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val tpBase = "/fitness/v6/athletes/123/workouts"
+        val original = """{"workoutId":1001,"workoutDay":"2026-11-23T00:00:00","workoutTypeValueId":2,"title":"Workout","description":"Original","completed":null,"totalTime":null,"startTime":null,"startTimePlanned":null,"distance":null,"tssActual":null,"calories":null,"powerAverage":null}"""
+        wireMock.stubFor(get(urlEqualTo("/users/v3/token"))
+            .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
+        wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
+            .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[$original]")))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).willReturn(okJson("[]")))
+        wireMock.stubFor(post(urlEqualTo(collection)).willReturn(okJson("""{"id":8101}""")))
+        val day = LocalDate.of(2026, 11, 23)
+        val request = CopyFromCalendarToCalendarRequest(
+            day, day, listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+        )
+        val preview = workoutService.previewTrainerRoadSync(request)
+        assertEquals(1, preview.copied)
+        workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+        val missing = workoutService.previewTrainerRoadSync(request)
+        assertEquals(0, missing.copied)
+        assertEquals(org.freekode.tp2intervals.app.workout.SkippedSyncReason.COPY_ONCE_MISSING,
+            missing.skippedWorkouts.single().reason)
+        wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
+        wireMock.verify(0, putRequestedFor(urlEqualTo("$tpBase/1001")))
+    }
+
+    @Test
+    fun `copy once from Intervals keeps Intervals source read only without marker permission`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val tpBase = "/fitness/v6/athletes/123/workouts"
+        val event = """[{"id":2002,"name":"Workout","description":"Original","start_date_local":"2026-11-23T18:00:00","category":"WORKOUT","type":"Ride","external_id":"foreign-key","workout_doc":null,"moving_time":null,"icu_training_load":null}]"""
+        wireMock.stubFor(get(urlEqualTo("/users/v3/token"))
+            .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
+        wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
+            .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[]")))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).willReturn(okJson(event)))
+        wireMock.stubFor(post(urlEqualTo(tpBase)).willReturn(okJson("""{"workoutId":8202}""")))
+        val day = LocalDate.of(2026, 11, 23)
+        val request = CopyFromCalendarToCalendarRequest(
+            day, day, listOf(TrainingType.BIKE), true, Platform.INTERVALS, Platform.TRAINING_PEAKS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+        )
+        val preview = workoutService.previewTrainerRoadSync(request)
+        assertEquals(1, preview.copied)
+        workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+        val missing = workoutService.previewTrainerRoadSync(request)
+        assertEquals(0, missing.copied)
+        assertEquals(org.freekode.tp2intervals.app.workout.SkippedSyncReason.COPY_ONCE_MISSING,
+            missing.skippedWorkouts.single().reason)
+        wireMock.verify(1, postRequestedFor(urlEqualTo(tpBase)))
+        wireMock.verify(0, putRequestedFor(urlEqualTo("$collection/2002")))
+    }
+
+    @Test
     fun `copy once through real provider clients preserves a deleted destination as missing`() {
         val collection = "/api/v1/athlete/i112233/events"
         val tpBase = "/fitness/v6/athletes/123/workouts"
@@ -188,11 +244,6 @@ class IntervalsApiClientIT {
 
         val preview = workoutService.previewTrainerRoadSync(request)
         assertEquals(1, preview.copied)
-        assertThrows(PlatformException::class.java) {
-            workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
-        }
-        wireMock.verify(0, postRequestedFor(urlEqualTo(collection)))
-        wireMock.verify(0, putRequestedFor(urlEqualTo("$tpBase/10")))
         workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, allowCopyOnceSourceWrite = true))
         val afterDeletion = workoutService.previewTrainerRoadSync(request)
 
@@ -233,11 +284,6 @@ class IntervalsApiClientIT {
 
         val preview = workoutService.previewTrainerRoadSync(request)
         assertEquals(1, preview.copied)
-        assertThrows(PlatformException::class.java) {
-            workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
-        }
-        wireMock.verify(0, postRequestedFor(urlEqualTo(tpBase)))
-        wireMock.verify(0, putRequestedFor(urlEqualTo("$collection/42")))
         workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, allowCopyOnceSourceWrite = true))
         val afterDeletion = workoutService.previewTrainerRoadSync(request)
 

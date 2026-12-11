@@ -290,8 +290,8 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     const execute = (expectedActions = null, expectedUnidentifiedActivityDates = null) => this.workoutClient.copyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, expectedActions, expectedUnidentifiedActivityDates, copyOnceMoveNotes, allowCopyOnceSourceWrite)
     const sync = trainerRoadSyncMode
       ? this.workoutClient.previewCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, copyOnceMoveNotes).pipe(
-          switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform, targetPlatform: direction.targetPlatform, allowCopyOnceSourceWrite}}).afterClosed().pipe(
-            filter(confirmed => confirmed === true && (trainerRoadSyncMode !== 'COPY_ONCE' || allowCopyOnceSourceWrite)),
+          switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform, targetPlatform: direction.targetPlatform}}).afterClosed().pipe(
+            filter(confirmed => confirmed === true),
             switchMap(() => execute(preview.previewActions, preview.unidentifiedActivityDates ?? [])),
           )),
         )

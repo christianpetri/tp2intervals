@@ -104,9 +104,6 @@ class CopyOnceService(
     }
 
     fun execute(request: CopyFromCalendarToCalendarRequest): CopyWorkoutsResponse {
-        if (!request.allowCopyOnceSourceWrite) {
-            throw PlatformException(request.sourcePlatform, "Copy once requires permission to write a link marker to source workout descriptions")
-        }
         val plan = prepare(request)
         if (request.expectedActions == null || request.expectedActions != plan.actions(request)) {
             throw PlatformException(request.targetPlatform, "Copy once requires a current preview; preview again before syncing")
@@ -155,8 +152,10 @@ class CopyOnceService(
                 )
                 if (stored != 1) throw PlatformException(request.sourcePlatform, "The pending destination ID could not be recorded")
                 requireSameAccounts()
-                val marker = CopyOnceMarker(request.sourcePlatform, sourceId, request.targetPlatform, plan.targetAccount, targetId)
-                sourceRepository.appendCopyOnceMarker(action.source, marker)
+                if (request.allowCopyOnceSourceWrite) {
+                    val marker = CopyOnceMarker(request.sourcePlatform, sourceId, request.targetPlatform, plan.targetAccount, targetId)
+                    sourceRepository.appendCopyOnceMarker(action.source, marker)
+                }
                 val updated = jdbc.update(
                     "UPDATE copy_once_records SET state = 'CONFIRMED' " +
                         "WHERE source_platform = ? AND source_account = ? AND source_id = ? AND target_platform = ? AND target_account = ? AND state = 'PENDING' AND target_id = ?",
@@ -322,13 +321,16 @@ class CopyOnceService(
             val relevant = markers.filter { it.target == request.targetPlatform && it.targetAccount == targetAccount }
             val record = findRecord(request, sourceAccount, sourceId, targetAccount)
             if (relevant.size > 1 || record?.state == "PENDING" ||
-                (record != null && (record.state != "CONFIRMED" || relevant.singleOrNull()?.targetId != record.targetId))) {
+                (record != null && (record.state != "CONFIRMED" || (record.targetId?.toLongOrNull() ?: 0) <= 0 ||
+                    (relevant.isNotEmpty() && relevant.single().targetId != record.targetId)))) {
                 skip(workout, SkippedSyncReason.COPY_ONCE_UNCERTAIN,
                     targets.filter { it.details.externalData.idFor(request.targetPlatform) == record?.targetId && record?.targetId != null },
                     record?.targetId)
                 continue
             }
-            val marker = relevant.singleOrNull()
+            val marker = relevant.singleOrNull() ?: record?.targetId?.let {
+                CopyOnceMarker(request.sourcePlatform, sourceId, request.targetPlatform, targetAccount, it)
+            }
             if (marker != null) {
                 val destination = targets.filter { it.details.externalData.idFor(request.targetPlatform) == marker.targetId }
                 handledTargetIds.add(marker.targetId)

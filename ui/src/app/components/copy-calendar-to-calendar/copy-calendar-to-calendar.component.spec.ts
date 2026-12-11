@@ -35,7 +35,8 @@ describe('Mirror confirmation', () => {
     expect(fixture.nativeElement.textContent).toContain('cannot be scheduled');
     expect(component.formGroup.value.copyOnceMoveNotes).toBeFalse();
     expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
-    expect(fixture.nativeElement.textContent).toContain('Allow Copy once to add a link marker to TrainingPeaks source workout descriptions');
+    expect(fixture.nativeElement.textContent).toContain('Also add a link marker to TrainingPeaks source workout descriptions');
+    expect(fixture.nativeElement.textContent).toContain('losing it or restoring an older backup can cause duplicates');
     expect(fixture.nativeElement.textContent).toContain('Add an Intervals.icu note when a tracked source date changes');
     component.formGroup.patchValue({copyOnceMoveNotes: true, allowCopyOnceSourceWrite: true});
     component.formGroup.patchValue({direction: Platform.DIRECTION_INT_TP});
@@ -43,7 +44,7 @@ describe('Mirror confirmation', () => {
     fixture.detectChanges();
     expect(component.formGroup.value.copyOnceMoveNotes).toBeFalse();
     expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
-    expect(fixture.nativeElement.textContent).toContain('Allow Copy once to add a link marker to Intervals.icu source workout descriptions');
+    expect(fixture.nativeElement.textContent).toContain('Also add a link marker to Intervals.icu source workout descriptions');
     expect(fixture.nativeElement.textContent).not.toContain('Add an Intervals.icu note when a tracked source date changes');
     component.formGroup.patchValue({allowCopyOnceSourceWrite: true, trainerRoadSyncMode: 'ADD_MISSING'});
     component.syncModeChanged();
@@ -561,7 +562,7 @@ describe('Mirror confirmation', () => {
     fixture.destroy();
   });
 
-  it('previews without source permission but does not execute even if the dialog confirms', () => {
+  it('executes with a read-only source when the marker option is unchecked', () => {
     const preview = {copied: 1, updated: 0, removed: 0, alreadySynced: 0, skipped: 0, filteredOut: 0,
       startDate: '2026-11-25', endDate: '2026-12-23', previewActions: []};
     const workoutClient = {
@@ -576,7 +577,7 @@ describe('Mirror confirmation', () => {
       providers: [
         {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
         {provide: WorkoutClient, useValue: workoutClient},
-        {provide: NotificationService, useValue: {}},
+        {provide: NotificationService, useValue: {success: () => {}}},
         {provide: MatDialog, useValue: dialog},
       ],
     });
@@ -588,8 +589,8 @@ describe('Mirror confirmation', () => {
     component.syncModeChanged();
     component.submit();
     expect(workoutClient.previewCalendarToCalendar).toHaveBeenCalled();
-    expect(dialog.open.calls.mostRecent().args[1].data.allowCopyOnceSourceWrite).toBeFalse();
-    expect(workoutClient.copyCalendarToCalendar).not.toHaveBeenCalled();
+    expect(workoutClient.copyCalendarToCalendar).toHaveBeenCalled();
+    expect(workoutClient.copyCalendarToCalendar.calls.mostRecent().args[11]).toBeFalse();
     fixture.destroy();
   });
 
