@@ -1,4 +1,4 @@
-FROM amazoncorretto:21-alpine@sha256:600e99e39da14b6a909027a924136c423e9334cb7347a8a77d5908bdaa3011b7
+FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
 
 LABEL org.opencontainers.image.description="Test build: improved Copy once preview readability and highlighted date mismatches."
 

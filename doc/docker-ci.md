@@ -19,6 +19,9 @@ It uses a separate test Dockerfile and does not publish `latest` or change the
 release image. GHCR may require the package owner to make the package public
 before others can pull it. Images do not expire automatically.
 
+The test image uses a pinned Java 21 JRE. The JAR is built separately in CI;
+provider connections should be verified before relying on a new runtime image.
+
 The test image runs as UID/GID 10001 and stores its database and log under
 `/data`. Mount a dedicated named volume at `/data`, bind the port to localhost,
 and keep the database backed up. Do not mount an existing production database
