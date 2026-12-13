@@ -34,7 +34,7 @@ export function describeSkippedWorkout(workout: SkippedSyncWorkout): string {
   const reasons: Record<SkippedSyncWorkout['reason'], string> = {
     DUPLICATE_TRAINERROAD_ID: 'duplicate TrainerRoad ID on this day',
     DUPLICATE_SOURCE_ID: 'duplicate source ID on this day',
-    DUPLICATE_INTERVALS_ID: 'multiple destination workouts match this ID',
+    DUPLICATE_INTERVALS_ID: 'multiple destination workouts match the same identity; skipped for manual review',
     CONFLICTING_TRAINERROAD_ID: 'TrainingPeaks and Intervals.icu have conflicting TrainerRoad IDs',
     CONFLICTING_TRAINERROAD_OCCURRENCE_ID: 'source and destination have conflicting TrainerRoad occurrence IDs',
     PROTECTED_EVENT: `destination workout needs review; check its ${sourceName} ID and workout details`,
