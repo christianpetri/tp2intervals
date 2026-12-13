@@ -25,6 +25,9 @@ and keep the database backed up. Do not mount an existing production database
 for an exploratory test; the image does not read the older `/tp2intervals.sqlite`
 mount. A bind-mounted directory must be writable by UID 10001.
 
+The recommended default is a Docker-managed named volume. It persists on the
+host disk and Docker initializes it with the image's directory permissions:
+
 ```yaml
 services:
   app:
@@ -42,7 +45,9 @@ Run `docker compose up -d` and open `http://localhost:8080` on the Docker host.
 Run `docker compose down` to stop it without deleting the volume.
 Do not use `docker compose down -v` unless you intend to delete the database.
 For a host-directory bind mount, replace the service's volume entry with
-`./data:/data`, create `data`, and make it writable by UID/GID 10001.
+`./data:/data`, create `data`, and make it writable by UID/GID 10001. This
+alternative puts the files in an easily accessible host directory. Both
+options require backups; neither mount is a backup by itself.
 
 The database contains account configuration and sync history. The app has no
 built-in access control; do not expose its port publicly. Stop the app before

@@ -311,6 +311,9 @@ java -Dserver.port=9090 -jar tp2intervals.jar
 ### Docker
 Docker image publication is currently paused; existing images may still be available.
 Maintainers can use the [Docker CI handoff](doc/docker-ci.md) to review and restore it.
+The release image example below mounts a database file; create that file on the host
+before starting Compose and back it up. It is not the `/data` mount used by the
+separate test image.
 
 ```yaml
 services:

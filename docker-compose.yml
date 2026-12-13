@@ -4,6 +4,8 @@ services:
     container_name: tp2intervals
     restart: unless-stopped
     volumes:
+      # Existing release image stores its database at this path.
+      # Create the host file first and back it up before changing images.
       - ./tp2intervals.sqlite:/tp2intervals.sqlite
     ports:
       - '8080:8080'
