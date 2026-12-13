@@ -218,6 +218,25 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).toContain('source and destination dates differ; neither workout will be changed');
   });
 
+  it('emphasizes both dates in a mismatch without hiding the IDs', () => {
+    TestBed.configureTestingModule({
+      imports: [SyncPreviewDialogComponent],
+      providers: [
+        {provide: MAT_DIALOG_DATA, useValue: {...preview, trainerRoadSyncMode: 'COPY_ONCE', targetPlatform: 'INTERVALS',
+          skipped: 1, skippedWorkouts: [{date: '2026-11-25', name: 'Moved', sourcePlatform: 'TRAINING_PEAKS',
+            sourceId: '123', intervalsIds: ['456'], relatedDate: '2026-11-24', reason: 'COPY_ONCE_DATES_DIFFER'}]}},
+        {provide: MatDialogRef, useValue: {close: () => {}}},
+      ],
+    });
+    const fixture = TestBed.createComponent(SyncPreviewDialogComponent);
+    fixture.detectChanges();
+    const item = fixture.nativeElement.querySelector('.preview-skipped') as HTMLElement;
+    expect(Array.from(item.querySelectorAll('strong')).map(element => element.textContent))
+      .toEqual(['2026-11-25', '2026-11-24']);
+    expect(item.textContent).toContain('TrainingPeaks ID: 123');
+    expect(item.textContent).toContain('Intervals.icu event ID: 456');
+  });
+
   it('distinguishes a located but uncertain destination from an unverified location', () => {
     const workout = {date: '2026-11-25', name: 'Moved', sourcePlatform: 'TRAINING_PEAKS',
       sourceId: '123', intervalsIds: ['456'], reason: 'COPY_ONCE_UNCERTAIN' as const};

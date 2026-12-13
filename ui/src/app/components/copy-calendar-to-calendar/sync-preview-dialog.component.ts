@@ -260,7 +260,12 @@ export interface SyncPreview {
                 <div class="preview-action-heading">
                   <span class="preview-skipped-name">{{workout.name}}{{hasDateMismatch(workout) ? ' · Date mismatch' : ''}}</span>
                 </div>
-                <p class="preview-skipped-detail">{{skippedDateDetails(workout)}}@if (skippedIdentity(workout)) { · {{skippedIdentity(workout)}} }</p>
+                @if (hasDateMismatch(workout)) {
+                  <p class="preview-skipped-detail">{{skippedSourceTitle(workout)}}: <strong>{{workout.date}}</strong> · {{skippedTargetTitle}} copy: <strong>{{workout.relatedDate ?? 'date unknown'}}</strong></p>
+                  @if (skippedIdentity(workout)) { <p class="preview-skipped-detail">{{skippedIdentity(workout)}}</p> }
+                } @else {
+                  <p class="preview-skipped-detail">{{skippedDateDetails(workout)}}@if (skippedIdentity(workout)) { · {{skippedIdentity(workout)}} }</p>
+                }
                 <p class="preview-skipped-detail">{{describeSkippedReason(workout)}}</p>
               </li>
             }
@@ -302,9 +307,17 @@ export class SyncPreviewDialogComponent {
     return workout.reason === 'COPY_ONCE_DATES_DIFFER' || workout.reason === 'COPY_ONCE_SOURCE_DATE_CHANGED';
   }
 
+  skippedSourceTitle(workout: SkippedSyncWorkout): string {
+    return (workout.sourcePlatform && Platform.getTitle(workout.sourcePlatform)) || 'Source';
+  }
+
+  get skippedTargetTitle(): string {
+    return (this.data.targetPlatform && Platform.getTitle(this.data.targetPlatform)) || 'Destination';
+  }
+
   skippedDateDetails(workout: SkippedSyncWorkout): string {
-    const sourceTitle = workout.sourcePlatform ? Platform.getTitle(workout.sourcePlatform) : 'Source';
-    const targetTitle = this.data.targetPlatform ? Platform.getTitle(this.data.targetPlatform) : 'Destination';
+    const sourceTitle = this.skippedSourceTitle(workout);
+    const targetTitle = this.skippedTargetTitle;
     if (this.hasDateMismatch(workout)) {
       return `${sourceTitle}: ${workout.date} · ${targetTitle} copy: ${workout.relatedDate ?? 'date unknown'}`;
     }
