@@ -37,6 +37,13 @@ volumes:
   tp2intervals-test-data:
 ```
 
+Save the example as `compose.yaml` and replace the image tag with the test tag.
+Run `docker compose up -d` and open `http://localhost:8080` on the Docker host.
+Run `docker compose down` to stop it without deleting the volume.
+Do not use `docker compose down -v` unless you intend to delete the database.
+For a host-directory bind mount, replace the service's volume entry with
+`./data:/data`, create `data`, and make it writable by UID/GID 10001.
+
 The database contains account configuration and sync history. The app has no
 built-in access control; do not expose its port publicly. Stop the app before
 backing up the volume. Deleting the volume deletes the database.

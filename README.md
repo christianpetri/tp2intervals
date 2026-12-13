@@ -82,6 +82,12 @@ is cleared when changing direction or leaving Copy once, and does not add marker
 When enabled for a manual sync, the preview identifies each original workout where a tracking code will be attempted.
 Copy once always records the destination ID in the local database and leaves
 confirmed destination workouts alone. If a recorded destination is missing or moved, it is not recreated.
+For TrainingPeaks → Intervals.icu, a newly created copy also stores the TrainingPeaks workout ID
+as `tp2i:v1:tp:<id>` in its Intervals.icu `external_id`. The app lists destination events in the
+search window and compares their IDs; it does not look up all events directly by external ID.
+A clear match may help identify an existing copy after database loss, even without a source marker.
+This cannot reliably recover deleted-copy history, uncertain write outcomes, or every out-of-window copy, so the local
+database is not just a cache and should be backed up.
 Clearly identified existing matches can be recorded without changing the destination. Workouts deleted
 before copy-once history was established cannot be recognized as previously copied.
 For a one-time sync, select the source date range using the normal range controls. The destination
