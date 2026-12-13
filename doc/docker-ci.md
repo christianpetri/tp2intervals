@@ -42,6 +42,9 @@ volumes:
 
 Save the example as `compose.yaml` and replace the image tag with the test tag.
 Run `docker compose up -d` and open `http://localhost:8080` on the Docker host.
+To use host port 9090 instead, change the port mapping to
+`'127.0.0.1:9090:8080'`, run `docker compose up -d` again, and open
+`http://localhost:9090`. The app still listens on port 8080 inside the container.
 Run `docker compose down` to stop it without deleting the volume.
 Do not use `docker compose down -v` unless you intend to delete the database.
 For a host-directory bind mount, replace the service's volume entry with

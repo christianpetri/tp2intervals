@@ -326,6 +326,11 @@ services:
       - '8080:8080'
 ```
 
+To use `http://localhost:9090` instead, change the port mapping to
+`'127.0.0.1:9090:8080'` and run `docker compose up -d` again. Port 8080
+remains the app's port inside the container; `127.0.0.1` limits access to the
+Docker host.
+
 ## FAQ
 
 ### General
