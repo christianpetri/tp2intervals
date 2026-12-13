@@ -1,7 +1,7 @@
 # Docker CI handoff
 
 Docker builds and publishing are temporarily disabled in the PR, branch, and
-release workflows. The reusable
+release workflows, except for an opt-in, fork-only test image described below. The reusable
 [Docker workflow](../.github/workflows/workflow-docker-image-new.yml) and
 [Dockerfile](../Dockerfile) are retained.
 
@@ -10,6 +10,36 @@ caller instead of requesting write permissions inside the reusable workflow.
 A PR dry run subsequently built both image architectures successfully without
 logging in, pushing, or signing. The newer action versions and Dockerfile
 change have not yet been verified in GitHub CI.
+
+## Isolated test image
+
+The fork's manually dispatched **Build PR** workflow can publish a uniquely
+tagged `ghcr.io/christianpetri/tp2intervals-test` image for Linux AMD64.
+It uses a separate test Dockerfile and does not publish `latest` or change the
+release image. GHCR may require the package owner to make the package public
+before others can pull it. Images do not expire automatically.
+
+The test image runs as UID/GID 10001 and stores its database and log under
+`/data`. Mount a dedicated named volume at `/data`, bind the port to localhost,
+and keep the database backed up. Do not mount an existing production database
+for an exploratory test; the image does not read the older `/tp2intervals.sqlite`
+mount. A bind-mounted directory must be writable by UID 10001.
+
+```yaml
+services:
+  app:
+    image: ghcr.io/christianpetri/tp2intervals-test:REPLACE_WITH_TEST_TAG
+    ports:
+      - '127.0.0.1:8080:8080'
+    volumes:
+      - tp2intervals-test-data:/data
+volumes:
+  tp2intervals-test-data:
+```
+
+The database contains account configuration and sync history. The app has no
+built-in access control; do not expose its port publicly. Stop the app before
+backing up the volume. Deleting the volume deletes the database.
 
 ## Restore the build safely
 
