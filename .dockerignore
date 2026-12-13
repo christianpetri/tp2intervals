@@ -1,0 +1,13 @@
+# The Dockerfiles only need a prebuilt JAR. Custom JAR_PATH locations
+# must also be allowed here.
+*
+!Dockerfile
+!.github/
+!.github/docker/
+!.github/docker/Dockerfile.test
+!artifact/
+!artifact/*.jar
+!boot/
+!boot/build/
+!boot/build/libs/
+!boot/build/libs/*.jar
