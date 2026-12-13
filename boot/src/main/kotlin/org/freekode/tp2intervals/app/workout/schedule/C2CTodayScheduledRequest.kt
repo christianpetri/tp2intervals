@@ -25,10 +25,13 @@ data class C2CTodayScheduledRequest(
     val allowUnidentifiedSourceRemoval: Boolean = false,
     @param:JsonDeserialize(using = IntervalMinutesDeserializer::class)
     val intervalMinutes: Int? = null,
+    val copyOncePreviewToken: String? = null,
+    val copyOnceSourceAccount: String? = null,
+    val copyOnceTargetAccount: String? = null,
 ) : Schedulable {
-    fun forToday() = CopyFromCalendarToCalendarRequest(
-        LocalDate.now(),
-        LocalDate.now(),
+    fun forToday(date: LocalDate = LocalDate.now()) = CopyFromCalendarToCalendarRequest(
+        date,
+        date,
         types,
         skipSynced,
         sourcePlatform,

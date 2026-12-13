@@ -40,6 +40,8 @@ data class SyncPlanAction(
     val noteId: String? = null,
     val targetDate: LocalDate? = null,
     val previousNoteDate: LocalDate? = null,
+    val sourceAccount: String? = null,
+    val targetAccount: String? = null,
 )
 
 enum class SyncAction {

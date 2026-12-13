@@ -1,0 +1,14 @@
+databaseChangeLog:
+  - changeSet:
+      id: copy-once-last-source-date
+      author: tp2intervals
+      changes:
+        - addColumn:
+            tableName: copy_once_records
+            columns:
+              - column:
+                  name: last_source_date
+                  type: varchar(10)
+              - column:
+                  name: note_previous_source_date
+                  type: varchar(10)

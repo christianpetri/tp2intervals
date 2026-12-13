@@ -97,10 +97,12 @@ class IntervalsApiClientIT {
         wireMock.stubFor(get(urlEqualTo("$path/42")).willReturn(okJson(
             """{"id":42,"name":"Workout","description":null,"start_date_local":"2026-12-10T18:00:00","category":"WORKOUT","type":"Ride"}""")))
         wireMock.stubFor(get(urlEqualTo("$path/43")).willReturn(notFound()))
-        wireMock.stubFor(get(urlEqualTo("$path/44")).willReturn(serverError()))
+        wireMock.stubFor(get(urlEqualTo("$path/44")).willReturn(serverError().withBody("private provider details")))
         assertEquals(LocalDate.of(2026, 12, 10), workouts.getWorkoutLocation("42"))
         assertNull(workouts.getWorkoutLocation("43"))
-        assertThrows(feign.FeignException::class.java) { workouts.getWorkoutLocation("44") }
+        val error = assertThrows(PlatformException::class.java) { workouts.getWorkoutLocation("44") }
+        assertEquals(Platform.INTERVALS, error.platform)
+        assertEquals("HTTP request failed with status 500", error.message)
     }
 
     @Test
@@ -164,6 +166,7 @@ class IntervalsApiClientIT {
         wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
             .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
         wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[$original]")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/1001")).willReturn(okJson(original)))
         wireMock.stubFor(get(urlPathEqualTo(collection)).willReturn(okJson("[]")))
         wireMock.stubFor(post(urlEqualTo(collection)).willReturn(okJson("""{"id":8101}""")))
         val day = LocalDate.of(2026, 11, 23)
@@ -180,6 +183,10 @@ class IntervalsApiClientIT {
             missing.skippedWorkouts.single().reason)
         wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
         wireMock.verify(0, putRequestedFor(urlEqualTo("$tpBase/1001")))
+        wireMock.verify(getRequestedFor(urlEqualTo("$tpBase/2026-11-23/2026-11-23")))
+        wireMock.verify(getRequestedFor(urlPathEqualTo(collection))
+            .withQueryParam("oldest", equalTo("2026-11-09"))
+            .withQueryParam("newest", equalTo("2026-12-07")))
     }
 
     @Test
@@ -191,8 +198,9 @@ class IntervalsApiClientIT {
             .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
         wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
             .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
-        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[]")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-09/2026-12-07")).willReturn(okJson("[]")))
         wireMock.stubFor(get(urlPathEqualTo(collection)).willReturn(okJson(event)))
+        wireMock.stubFor(get(urlEqualTo("$collection/2002")).willReturn(okJson(event.removePrefix("[").removeSuffix("]"))))
         wireMock.stubFor(post(urlEqualTo(tpBase)).willReturn(okJson("""{"workoutId":8202}""")))
         val day = LocalDate.of(2026, 11, 23)
         val request = CopyFromCalendarToCalendarRequest(
@@ -208,6 +216,10 @@ class IntervalsApiClientIT {
             missing.skippedWorkouts.single().reason)
         wireMock.verify(1, postRequestedFor(urlEqualTo(tpBase)))
         wireMock.verify(0, putRequestedFor(urlEqualTo("$collection/2002")))
+        wireMock.verify(getRequestedFor(urlEqualTo("$tpBase/2026-11-09/2026-12-07")))
+        wireMock.verify(getRequestedFor(urlPathEqualTo(collection))
+            .withQueryParam("oldest", equalTo("2026-11-23"))
+            .withQueryParam("newest", equalTo("2026-11-23")))
     }
 
     @Test
@@ -227,6 +239,8 @@ class IntervalsApiClientIT {
             .whenScenarioStateIs("Started").willReturn(okJson("[$original]")))
         wireMock.stubFor(get(urlEqualTo(tpDate)).inScenario("copy-once")
             .whenScenarioStateIs("Recorded").willReturn(okJson("[$recorded]")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/10")).inScenario("copy-once")
+            .whenScenarioStateIs("Started").willReturn(okJson(original)))
         wireMock.stubFor(get(urlEqualTo("$tpBase/10")).inScenario("copy-once")
             .whenScenarioStateIs("Created").willReturn(okJson(original)))
         wireMock.stubFor(get(urlEqualTo("$tpBase/10")).inScenario("copy-once")
@@ -265,13 +279,15 @@ class IntervalsApiClientIT {
             .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
         wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
             .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
-        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[]")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-09/2026-12-07")).willReturn(okJson("[]")))
         wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("reverse-copy-once")
             .whenScenarioStateIs("Started").willReturn(okJson(event("Original"))))
         wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("reverse-copy-once")
             .whenScenarioStateIs("Created").willReturn(okJson(event("Original"))))
         wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("reverse-copy-once")
             .whenScenarioStateIs("Recorded").willReturn(okJson(event("Original\\n$marker"))))
+        wireMock.stubFor(get(urlEqualTo("$collection/42")).inScenario("reverse-copy-once")
+            .whenScenarioStateIs("Started").willReturn(okJson(event("Original").removePrefix("[").removeSuffix("]"))))
         wireMock.stubFor(post(urlEqualTo(tpBase)).inScenario("reverse-copy-once")
             .whenScenarioStateIs("Started").willSetStateTo("Created").willReturn(okJson("""{"workoutId":99}""")))
         wireMock.stubFor(put(urlEqualTo("$collection/42")).inScenario("reverse-copy-once")

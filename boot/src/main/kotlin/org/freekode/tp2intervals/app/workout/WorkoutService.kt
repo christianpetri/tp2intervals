@@ -11,6 +11,7 @@ import org.freekode.tp2intervals.domain.workout.SourceEventKey
 import org.freekode.tp2intervals.rest.workout.DeleteWorkoutRequestDTO
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.infrastructure.TrainerRoadOccurrenceConflictException
+import org.freekode.tp2intervals.app.workout.schedule.C2CTodayScheduledRequest
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.LocalDate
@@ -25,7 +26,7 @@ class WorkoutService(
     private val log = LoggerFactory.getLogger(this.javaClass)
     private val workoutRepositoryMap = workoutRepositories.associateBy { it.platform() }
     private val planRepositoryMap = planRepositories.associateBy { it.platform() }
-    private val trainerRoadCalendarLock = Any()
+    private val calendarLock = Any()
 
     fun validateCalendarRequest(request: CopyFromCalendarToCalendarRequest) {
         if (request.refreshSynced) {
@@ -60,16 +61,8 @@ class WorkoutService(
     private fun isIntervalsTrainingPeaksPair(source: Platform, target: Platform) =
         setOf(source, target) == setOf(Platform.INTERVALS, Platform.TRAINING_PEAKS)
 
-    fun copyWorkoutsC2C(request: CopyFromCalendarToCalendarRequest): CopyWorkoutsResponse {
-        return if (request.trainerRoadSyncMode != null ||
-            (request.sourcePlatform == Platform.TRAINER_ROAD &&
-                request.targetPlatform in listOf(Platform.INTERVALS, Platform.TRAINING_PEAKS)) ||
-            (request.skipSynced && request.targetPlatform == Platform.INTERVALS && request.sourcePlatform == Platform.TRAINING_PEAKS)) {
-            synchronized(trainerRoadCalendarLock) { executeCalendarCopy(request) }
-        } else {
-            executeCalendarCopy(request)
-        }
-    }
+    fun copyWorkoutsC2C(request: CopyFromCalendarToCalendarRequest): CopyWorkoutsResponse =
+        synchronized(calendarLock) { executeCalendarCopy(request) }
 
     private fun executeCalendarCopy(request: CopyFromCalendarToCalendarRequest, requireIdentified: Boolean = false): CopyWorkoutsResponse {
         log.info("Received calendar sync: source={}, target={}, mode={}",
@@ -184,6 +177,7 @@ class WorkoutService(
         if (request.trainerRoadSyncMode == null) {
             throw PlatformException(request.targetPlatform, "A sync mode is required for preview")
         }
+
         if (request.trainerRoadSyncMode == TrainerRoadSyncMode.COPY_ONCE) {
             return requireNotNull(copyOnceService).preview(request)
         }
@@ -195,6 +189,38 @@ class WorkoutService(
             )
         }
     }
+
+    fun previewScheduledCopyOnce(request: C2CTodayScheduledRequest): CopyOnceService.ScheduledPreview {
+        val service = requireNotNull(copyOnceService)
+        val day = service.scheduledDay()
+        val calendarRequest = request.forToday(day.date)
+        validateCalendarRequest(calendarRequest)
+        return service.previewScheduled(calendarRequest, day.timezone)
+    }
+
+    fun runScheduled(action: () -> CopyWorkoutsResponse?): CopyWorkoutsResponse? =
+        synchronized(calendarLock) { action() }
+
+    fun executeScheduledCopyOnce(request: C2CTodayScheduledRequest): CopyWorkoutsResponse =
+        synchronized(calendarLock) {
+            val service = requireNotNull(copyOnceService)
+            val day = service.scheduledDay()
+            val calendarRequest = request.forToday(day.date)
+            validateCalendarRequest(calendarRequest)
+            val preview = service.previewScheduled(calendarRequest, day.timezone)
+            service.executeScheduled(
+                calendarRequest,
+                preview,
+                requireNotNull(request.copyOnceSourceAccount),
+                requireNotNull(request.copyOnceTargetAccount),
+            ).also { logSyncResult(calendarRequest, it) }
+        }
+
+    fun pendingScheduledCopyOnce(request: C2CTodayScheduledRequest): Int =
+        requireNotNull(copyOnceService).countPending(
+            request.sourcePlatform, requireNotNull(request.copyOnceSourceAccount),
+            request.targetPlatform, requireNotNull(request.copyOnceTargetAccount),
+        )
 
     private data class CalendarSyncPlan(
         val sourcePlatform: Platform,

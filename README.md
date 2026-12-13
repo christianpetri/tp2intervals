@@ -67,35 +67,54 @@ continue to use 3 minutes.
 The first run happens on the next scheduler check; subsequent runs are at least the chosen interval
 after the previous attempt and may be delayed by other jobs. Failed attempts also wait for that interval.
 Scheduled jobs and their last attempt persist across restarts; remove jobs using the delete button in the UI.
+Deleting a job prevents a queued run from starting; a run already in progress finishes.
+Legacy jobs without a sync mode must skip existing workouts or they will be paused.
 For each direction, a workout type can be scheduled in only one job; different types may use separate jobs.
 Existing jobs are not changed. Before adding a job, the UI warns about opposite TrainingPeaks/Intervals.icu
 directions or different sources targeting the same destination; you may cancel or proceed. The warning
 does not coordinate other app instances or external integrations.
 
-For TrainingPeaks ↔ Intervals.icu, **Copy once** is a manual sync with a preview.
+For TrainingPeaks ↔ Intervals.icu, **Copy once** supports manual sync and recurring jobs.
+Manual Copy once actions are bound to both previewed accounts; changing either account requires a new preview.
 Source workouts are read-only by default. An optional checkbox allows adding a link marker to the
 source description when creating a copy or recording an existing match; it is initially unchecked,
 is cleared when changing direction or leaving Copy once, and does not add markers to previously recorded links.
+When enabled for a manual sync, the preview identifies each original workout where a tracking code will be attempted.
 Copy once always records the destination ID in the local database and leaves
 confirmed destination workouts alone. If a recorded destination is missing or moved, it is not recreated.
 Clearly identified existing matches can be recorded without changing the destination. Workouts deleted
 before copy-once history was established cannot be recognized as previously copied.
-Its default inclusive range is 14 days before and after today in the Intervals.icu athlete's
-timezone; both dates can be adjusted. Calendar listings are limited to that range, but
-known linked IDs may be looked up outside it to report moves. Nothing outside the range
-is changed. A missing or inaccessible event does not prove deletion. Unrecorded copies
-outside the range or in disabled calendars may not be discovered and may be duplicated.
+For a one-time sync, select the source date range using the normal range controls. The destination
+search extends 14 days before and after that range to detect moved copies. A matching destination outside the source range is reported, not
+adopted or changed. Known linked IDs may also be looked up beyond the search range. No workouts
+outside the source range are changed. A missing or inaccessible event does not prove deletion.
+If a recorded link is uncertain, the preview can also show other possible destination matches found
+in the search range; these are not confirmed links and require manual review.
+The same possible-match warning is shown when a confirmed recorded destination is missing or inaccessible.
+Unrecorded copies beyond the destination search range or in disabled calendars may not be discovered
+and may be duplicated.
 
 For TrainingPeaks → Intervals.icu, the optional move-note checkbox can add a calendar
 note on the new source date after preview confirmation. The existing workout is not
-moved or recreated. New copies and adopted matches record their source date; older
-links first require confirmation to start tracking the current date. Past moves cannot
-be inferred from mismatched dates. Notes are updated on later changes only when the
+moved or recreated. A newly written note records the copy's date and when it was
+checked in UTC; it is a snapshot and may become stale. Notes are not refreshed just
+to update the check time. If the copy is missing or inaccessible, no new note is
+created. Existing notes without a check time remain unchanged until another note
+update is needed. New copies and adopted matches record their source date. Existing
+links created before last-date tracking require confirmation to record their current
+date first; earlier moves cannot be inferred. When the source moves onto the copy's
+date, confirmation records the new source date without creating a note. If a move note
+already exists, it is updated to say the dates match again. Later moves are compared
+with that last confirmed date. Notes are updated on later changes only when the
 existing note is unchanged and inside the selected range. Missing, edited, inaccessible,
-or uncertain notes are skipped for review; a failed write is kept pending and is not
+or uncertain notes are skipped for review when move notes are enabled, even if no update is needed; a failed write is kept pending and is not
 retried automatically. Note tracking relies on the local database: losing it can make
 previous notes unidentifiable and can cause duplicate notes after tracking is restarted.
 Provider writes and concurrent user edits are not atomic.
+
+For Intervals.icu → TrainingPeaks, move notes in TrainingPeaks are not currently
+available. They are a possible future feature, pending verification of note-writing
+permissions and behavior. A test write was rejected with HTTP 403; the cause is unknown.
 
 Copy once stores pending operations in the local database before writing. An uncertain create or source
 note update is skipped on future previews and requires manual review; do not blindly retry it. Account
@@ -106,6 +125,21 @@ cannot recover every uncertain write. The source marker write is not atomic with
 or with other edits. Separate app
 instances using different databases and external integrations are not coordinated. Other sync modes,
 including scheduled jobs, can still alter workouts or recreate missing ones.
+
+To schedule Copy once, preview and confirm today's job first. Each run uses the current day in the
+Intervals.icu athlete's timezone, rechecks the calendars and skips missing or uncertain copies.
+Future runs may copy new workouts automatically. The job is bound to the approved calendar accounts;
+if either account changes, delete and recreate the job after a new preview. The selected manual date
+range does not apply. Each run searches destination workouts 14 days before and after today without
+changing workouts outside today. Tracking codes on source workouts and move notes are manual only.
+Before each copy or adoption, the source date is checked again; a changed or inaccessible source stops
+the run. Provider checks and writes are not atomic, and earlier actions may already have succeeded.
+Recurring Copy once failures show whether the source changed, a copy is pending, or another error occurred;
+the affected platform and provider HTTP status are shown when available. Review the calendars and a new
+preview before retrying.
+Scheduled results also show the number of pending Copy once operations for the same account pair, including
+operations from earlier dates, until those records are resolved.
+Unrecorded copies beyond that search range or in disabled calendars may be duplicated. Back up the database.
 
 For TrainingPeaks to Intervals.icu Mirror, future TrainingPeaks calendar coverage has not been verified.
 Unverified source deletions are skipped rather than removing Intervals.icu events. Review the preview
@@ -201,8 +235,8 @@ Older scheduled Mirror and legacy removal jobs cannot sync under the current pol
 accept the current removal policy. The obsolete local ownership table is left in the database but is no
 longer used.
 Their latest run and any warnings are displayed with the scheduled job.
-Overlapping TrainerRoad syncs are serialized within one application instance; do not run multiple
-instances against the same calendar concurrently.
+Manual and scheduled calendar syncs are serialized within one application instance; do not run multiple
+instances against the same calendar concurrently. This is not a per-account or cross-process queue.
 Changes are not transactional: if a request fails, earlier changes may already have succeeded.
 
 For a step-by-step endpoint and data-fidelity check, see

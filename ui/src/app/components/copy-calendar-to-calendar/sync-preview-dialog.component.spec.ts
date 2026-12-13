@@ -112,8 +112,8 @@ describe('SyncPreviewDialogComponent', () => {
         sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456'}],
     });
     expect(text).toContain('Record existing matches: 1');
-    expect(text).toContain('ADOPT: 2026-11-24 - Existing');
-    expect(text).toContain('previous copy was not found or is not accessible; it will not be recreated');
+    expect(text).toContain('RECORD EXISTING MATCH: 2026-11-24 - Existing');
+    expect(text).toContain('recorded copy was not found or is not accessible; deletion cannot be confirmed and it will not be recreated');
     expect(text).toContain('Sync workouts');
   });
 
@@ -130,13 +130,95 @@ describe('SyncPreviewDialogComponent', () => {
     expect((fixture.nativeElement.querySelectorAll('button')[1] as HTMLButtonElement).disabled).toBeFalse();
   });
 
+  it('identifies original workouts receiving tracking codes only for enabled manual copies and matches', () => {
+    const data: SyncPreview = {
+      ...preview, trainerRoadSyncMode: 'COPY_ONCE', copied: 1, adopted: 1,
+      sourcePlatform: 'TRAINING_PEAKS', allowCopyOnceSourceWrite: true,
+      previewActions: [
+        {action: 'ADD', date: '2026-11-24', name: 'New', sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: null},
+        {action: 'ADOPT', date: '2026-11-25', name: 'Existing', sourcePlatform: 'TRAINING_PEAKS', sourceId: '124', intervalsId: '456'},
+        {action: 'TRACK_COPY_ONCE_DATE', date: '2026-11-26', name: 'Tracked', sourcePlatform: 'TRAINING_PEAKS', sourceId: '125', intervalsId: '457'},
+      ],
+    };
+    TestBed.configureTestingModule({
+      imports: [SyncPreviewDialogComponent],
+      providers: [
+        {provide: MAT_DIALOG_DATA, useValue: data},
+        {provide: MatDialogRef, useValue: {close: () => {}}},
+      ],
+    });
+    const fixture = TestBed.createComponent(SyncPreviewDialogComponent);
+    const items = () => Array.from(fixture.nativeElement.querySelectorAll('li') as NodeListOf<HTMLLIElement>).map(li => li.textContent);
+    fixture.detectChanges();
+    expect(items()[0]).toContain('ADD: 2026-11-24 - New');
+    expect(items()[0]).toContain('add a tracking code to the original TrainingPeaks workout');
+    expect(items()[1]).toContain('RECORD EXISTING MATCH: 2026-11-25 - Existing');
+    expect(items()[1]).toContain('add a tracking code to the original TrainingPeaks workout');
+    expect(items()[2]).not.toContain('tracking code');
+
+    data.sourcePlatform = 'INTERVALS';
+    fixture.detectChanges();
+    expect(items()[0]).toContain('add a tracking code to the original Intervals.icu workout');
+    data.allowCopyOnceSourceWrite = false;
+    fixture.detectChanges();
+    expect(items()[0]).not.toContain('tracking code');
+    data.allowCopyOnceSourceWrite = true;
+    data.scheduling = true;
+    fixture.detectChanges();
+    expect(items()[0]).not.toContain('tracking code');
+  });
+
+  it('allows scheduling after an empty preview and explains future automatic runs', () => {
+    const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', scheduling: true,
+      scheduleTimezone: 'Europe/Zurich', alreadySynced: 0, filteredOut: 0, unidentifiedActivityDates: []});
+    expect(text).toContain('No changes planned today.');
+    expect(text).toContain('Each run checks today in Europe/Zurich');
+    expect(text).toContain('destination is searched 14 days before and after today');
+    expect(text).toContain('Unrecorded copies beyond that search');
+    expect(text).toContain('Future runs check the calendars again and may copy new workouts automatically.');
+    expect(text).toContain('Create recurring job');
+    expect(text).not.toContain('Sync workouts');
+  });
+
   it('groups known outside-window links separately with their observed dates', () => {
     const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', skipped: 1,
       skippedWorkouts: [{date: '2026-11-24', name: 'Moved', sourcePlatform: 'TRAINING_PEAKS',
         sourceId: '123', intervalsIds: ['456'], outsideDate: '2026-12-02', reason: 'COPY_ONCE_TARGET_OUTSIDE_WINDOW'}]});
     expect(text).toContain('Outside window');
-    expect(text).toContain('linked destination is outside the window on 2026-12-02');
+    expect(text).toContain('linked copy is currently on 2026-12-02, outside the selected source range');
     expect(text).toContain('it will not be changed');
+  });
+
+  it('describes different dates without guessing which workout moved', () => {
+    const text = describeSkippedWorkout({date: '2026-11-25', name: 'Moved', sourcePlatform: 'TRAINING_PEAKS',
+      sourceId: '123', intervalsIds: ['456'], relatedDate: '2026-11-24', reason: 'COPY_ONCE_DATES_DIFFER'});
+    expect(text).toContain('source and copy dates differ; the linked copy is currently on 2026-11-24 and will not be changed');
+    expect(text).not.toContain('which one moved');
+  });
+
+  it('distinguishes a located but uncertain destination from an unverified location', () => {
+    const workout = {date: '2026-11-25', name: 'Moved', sourcePlatform: 'TRAINING_PEAKS',
+      sourceId: '123', intervalsIds: ['456'], reason: 'COPY_ONCE_UNCERTAIN' as const};
+    expect(describeSkippedWorkout({...workout, relatedDate: '2026-11-24'}))
+      .toContain('recorded destination event found on 2026-11-24, but its link is uncertain');
+    expect(describeSkippedWorkout(workout)).toContain('its location is not confirmed');
+    expect(describeSkippedWorkout({...workout, destinationCheck: 'NOT_FOUND_OR_INACCESSIBLE'}))
+      .toContain('recorded destination was not found or is not accessible; the copy link is also uncertain');
+    expect(describeSkippedWorkout({...workout, destinationCheck: 'LOOKUP_FAILED'}))
+      .toContain('could not check the recorded destination; its location is unknown');
+    expect(describeSkippedWorkout({...workout, destinationCheck: 'MULTIPLE_MATCHES'}))
+      .toContain('multiple events match the recorded destination ID');
+    expect(describeSkippedWorkout({...workout, destinationCheck: 'NOT_FOUND_OR_INACCESSIBLE',
+      possibleDestinations: [{id: '789', date: '2026-11-23'}]}))
+      .toContain('other possible destination matches (not confirmed): ID 789 on 2026-11-23');
+  });
+
+  it('describes an existing match on a different date without claiming it moved', () => {
+    const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', adopted: 1,
+      previewActions: [{action: 'ADOPT', date: '2026-11-25', name: 'Existing',
+        sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456', previousDate: '2026-11-24'}]});
+    expect(text).toContain('existing destination is on 2026-11-24; it will not be changed');
+    expect(text).not.toContain('moved from');
   });
 
   it('allows confirmation when a move note is the only change', () => {
@@ -145,15 +227,37 @@ describe('SyncPreviewDialogComponent', () => {
         sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456',
         previousDate: '2026-11-24', targetDate: '2026-11-24'}]});
     expect(text).toContain('ADD INTERVALS.ICU NOTE: 2026-11-25 - Moved');
-    expect(text).toContain('source was 2026-11-24; copy remains 2026-11-24');
+    expect(text).toContain('previously recorded source date: 2026-11-24; copy currently on 2026-11-24');
     expect(text).toContain('Sync workouts');
+  });
+
+  it('does not imply the source moved when updating a note after the copy moved', () => {
+    const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', moveNotes: 1,
+      previewActions: [{action: 'UPDATE_MOVE_NOTE', date: '2026-11-25', name: 'Moved copy',
+        sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456',
+        previousDate: '2026-11-25', targetDate: '2026-11-26', previousNoteDate: '2026-11-25'}]});
+    expect(text).toContain('previously recorded source date: 2026-11-25; copy currently on 2026-11-26');
+    expect(text).not.toContain('copy remains');
+    expect(text).not.toContain('source was');
   });
 
   it('allows confirmation when starting date tracking is the only change', () => {
     const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', trackedDates: 1,
       previewActions: [{action: 'TRACK_COPY_ONCE_DATE', date: '2026-11-25', name: 'Existing',
         sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456'}]});
-    expect(text).toContain('START TRACKING SOURCE DATE: 2026-11-25 - Existing');
+    expect(text).toContain('Track workout dates locally: 1');
+    expect(text).toContain('START TRACKING WORKOUT DATE: 2026-11-25 - Existing');
+    expect(text).toContain("saves the current TrainingPeaks date in this app's local history");
+    expect(text).toContain('Date tracking does not change either workout.');
+    expect(text).toContain('When tracking starts, earlier moves cannot be detected.');
     expect(text).toContain('Sync workouts');
+  });
+
+  it('distinguishes updating an already tracked date', () => {
+    const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', trackedDates: 1,
+      previewActions: [{action: 'TRACK_COPY_ONCE_DATE', date: '2026-11-25', name: 'Existing',
+        sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456', previousDate: '2026-11-24'}]});
+    expect(text).toContain('UPDATE TRACKED WORKOUT DATE: 2026-11-25 - Existing');
+    expect(text).toContain('previously recorded date: 2026-11-24');
   });
 });

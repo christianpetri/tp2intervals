@@ -11,10 +11,6 @@ export class WorkoutClient {
   constructor(private httpClient: HttpClient) {
   }
 
-  getCopyOnceDefaultWindow(): Observable<{startDate: string, endDate: string, timezone: string}> {
-    return this.httpClient.get<{startDate: string, endDate: string, timezone: string}>(`/api/workout/copy-once/default-window`)
-  }
-
   copyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, expectedActions = null, expectedUnidentifiedActivityDates = null, copyOnceMoveNotes = false, allowCopyOnceSourceWrite = false): Observable<any> {
     return this.httpClient
       .post(`/api/workout/copy-calendar-to-calendar`, {startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, expectedActions, expectedUnidentifiedActivityDates, copyOnceMoveNotes, allowCopyOnceSourceWrite, ...platformDirection})
@@ -42,7 +38,13 @@ export class WorkoutClient {
     return this.httpClient.get(`/api/workout/find`, {params: {platform, name}})
   }
 
-  scheduleCopyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, intervalMinutes: number): Observable<any> {
+  previewScheduledCopyOnce(types, skipSynced, defaultStartTime, platformDirection, intervalMinutes: number): Observable<{preview: Record<string, unknown>, timezone: string, token: string}> {
+    return this.httpClient.post<{preview: Record<string, unknown>, timezone: string, token: string}>(`/api/workout/copy-calendar-to-calendar/schedule/preview`, {
+      types, skipSynced, defaultStartTime, trainerRoadSyncMode: 'COPY_ONCE', intervalMinutes, ...platformDirection
+    })
+  }
+
+  scheduleCopyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, intervalMinutes: number, copyOncePreviewToken: string | null = null): Observable<any> {
     return this.httpClient
       .post(`/api/workout/copy-calendar-to-calendar/schedule`, {
         startDate,
@@ -53,6 +55,7 @@ export class WorkoutClient {
         trainerRoadSyncMode,
         allowStaleRemoval,
         intervalMinutes,
+        copyOncePreviewToken,
         mirrorByTrainerRoadId: trainerRoadSyncMode === 'MIRROR' && allowStaleRemoval,
         allowUnidentifiedSourceRemoval: trainerRoadSyncMode === 'MIRROR' && allowStaleRemoval,
         ...platformDirection

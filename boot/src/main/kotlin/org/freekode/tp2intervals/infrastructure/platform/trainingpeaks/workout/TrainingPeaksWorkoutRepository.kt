@@ -51,6 +51,7 @@ class TrainingPeaksWorkoutRepository(
 
     override fun calendarAccountId(): String = trainingPeaksUserRepository.getUser().userId
 
+    @CatchFeignException(platform = Platform.TRAINING_PEAKS)
     override fun getWorkoutLocation(id: String): LocalDate? {
         val data = try {
             reconciliationApiClient.getWorkout(calendarAccountId(), id)

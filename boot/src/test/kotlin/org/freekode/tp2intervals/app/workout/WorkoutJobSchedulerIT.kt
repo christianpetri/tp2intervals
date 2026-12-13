@@ -5,10 +5,15 @@ import org.assertj.core.api.Assertions.assertThat
 import org.freekode.tp2intervals.app.workout.schedule.C2CTodayScheduledRequest
 import org.freekode.tp2intervals.app.workout.schedule.WorkoutScheduledJob
 import org.freekode.tp2intervals.app.workout.schedule.ScheduledSyncResult
+import org.freekode.tp2intervals.app.workout.schedule.ScheduledSyncFailureReason
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.TrainingType
+import org.freekode.tp2intervals.domain.workout.TrainerRoadReconciliationSource
+import org.freekode.tp2intervals.domain.workout.Workout
+import org.freekode.tp2intervals.domain.workout.WorkoutDetails
+import org.freekode.tp2intervals.domain.workout.WorkoutRepository
 import org.freekode.tp2intervals.infrastructure.schedule.ScheduleRequestEntity
 import org.freekode.tp2intervals.infrastructure.schedule.ScheduleRequestRepository
 import config.mock.ObjectMapperFactory
@@ -22,8 +27,22 @@ import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.ArgumentMatchers.anyLong
 import com.fasterxml.jackson.databind.JsonMappingException
 import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class WorkoutJobSchedulerIT : BaseSpringITConfig() {
+    private fun mockService(): WorkoutService {
+        val service = mock(WorkoutService::class.java)
+        org.mockito.Mockito.doAnswer { invocation ->
+            invocation.getArgument<() -> CopyWorkoutsResponse?>(0).invoke()
+        }.`when`(service).runScheduled(org.mockito.ArgumentMatchers.any<() -> CopyWorkoutsResponse?>() ?: { null })
+        return service
+    }
+
     @Autowired
     lateinit var workoutScheduledJob: WorkoutScheduledJob
 
@@ -72,7 +91,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
 
     @Test
     fun `failed attempts use the configured interval and are not immediately retried`() {
-        val service = mock(WorkoutService::class.java)
+        val service = mockService()
         val repository = mock(ScheduleRequestRepository::class.java)
         val mapper = ObjectMapperFactory.objectMapper()
         val request = C2CTodayScheduledRequest(
@@ -109,6 +128,320 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
             .filter { it.method.name == "save" }
             .map { mapper.readValue((it.arguments[0] as ScheduleRequestEntity).requestJson, C2CTodayScheduledRequest::class.java).intervalMinutes }
         assertThat(intervals).containsExactly(60, 60, 3, 30)
+    }
+
+    @Test
+    fun `copy once scheduling requires an unchanged preview and persists approved accounts`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val job = WorkoutScheduledJob(service, repository, mapper)
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE, intervalMinutes = 60,
+        )
+        val today = LocalDate.now()
+        val response = CopyWorkoutsResponse(0, 0, today, today, ExternalData.empty())
+        val snapshot = CopyOnceService.ScheduledPreview(response, "tp-account", "icu-account", "Europe/Zurich")
+        `when`(service.previewScheduledCopyOnce(request)).thenReturn(snapshot)
+
+        assertThrows(PlatformException::class.java) { job.addRequest(request) }
+        val first = job.previewCopyOnce(request)
+        assertThrows(PlatformException::class.java) {
+            job.addRequest(request.copy(intervalMinutes = 30, copyOncePreviewToken = first.token))
+        }
+        val second = job.previewCopyOnce(request)
+        `when`(service.previewScheduledCopyOnce(request)).thenReturn(snapshot.copy(targetAccount = "another-account"))
+        assertThrows(PlatformException::class.java) {
+            job.addRequest(request.copy(copyOncePreviewToken = second.token))
+        }
+        `when`(service.previewScheduledCopyOnce(request)).thenReturn(snapshot)
+        val confirmed = job.previewCopyOnce(request)
+        job.addRequest(request.copy(copyOncePreviewToken = confirmed.token))
+        assertThrows(PlatformException::class.java) { job.addRequest(request.copy(copyOncePreviewToken = confirmed.token)) }
+
+        val saved = org.mockito.Mockito.mockingDetails(repository).invocations.single { it.method.name == "save" }
+        val savedRequest = mapper.readValue((saved.arguments[0] as ScheduleRequestEntity).requestJson, C2CTodayScheduledRequest::class.java)
+        assertThat(savedRequest.copyOnceSourceAccount).isEqualTo("tp-account")
+        assertThat(savedRequest.copyOnceTargetAccount).isEqualTo("icu-account")
+        assertThat(savedRequest.copyOncePreviewToken).isNull()
+    }
+
+    @Test
+    fun `copy once preview changes and unapproved stored jobs fail closed`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val job = WorkoutScheduledJob(service, repository, mapper)
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.INTERVALS, Platform.TRAINING_PEAKS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE, intervalMinutes = 60,
+        )
+        val today = LocalDate.now()
+        val snapshot = CopyOnceService.ScheduledPreview(
+            CopyWorkoutsResponse(0, 0, today, today, ExternalData.empty()), "icu", "tp", "Europe/Zurich",
+        )
+        `when`(service.previewScheduledCopyOnce(request)).thenReturn(snapshot)
+        val preview = job.previewCopyOnce(request)
+        val skipped = SkippedSyncWorkout(today, "Workout", null, emptyList(), SkippedSyncReason.COPY_ONCE_UNCERTAIN)
+        `when`(service.previewScheduledCopyOnce(request)).thenReturn(
+            snapshot.copy(response = snapshot.response.copy(skipped = 1, skippedWorkouts = listOf(skipped))),
+        )
+        assertThrows(PlatformException::class.java) { job.addRequest(request.copy(copyOncePreviewToken = preview.token)) }
+        verify(repository, org.mockito.Mockito.never()).save(org.mockito.ArgumentMatchers.any(ScheduleRequestEntity::class.java))
+
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
+        job.job()
+        verify(service, org.mockito.Mockito.never()).executeScheduledCopyOnce(request)
+        val result = org.mockito.Mockito.mockingDetails(repository).invocations.single { it.method.name == "updateLastResult" }
+        assertThat(mapper.readValue(result.arguments[1] as String, ScheduledSyncResult::class.java).failed).isTrue()
+    }
+
+    @Test
+    fun `scheduled copy once records skips for review`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE, intervalMinutes = 60,
+            copyOnceSourceAccount = "tp", copyOnceTargetAccount = "icu",
+        )
+        val today = LocalDate.now()
+        val skipped = SkippedSyncWorkout(today, "Workout", null, emptyList(), SkippedSyncReason.COPY_ONCE_MISSING)
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
+        `when`(service.executeScheduledCopyOnce(request)).thenReturn(
+            CopyWorkoutsResponse(0, 0, today, today, ExternalData.empty(), skipped = 1, skippedWorkouts = listOf(skipped)),
+        )
+        WorkoutScheduledJob(service, repository, mapper).job()
+        val result = org.mockito.Mockito.mockingDetails(repository).invocations.single { it.method.name == "updateLastResult" }
+        assertThat(mapper.readValue(result.arguments[1] as String, ScheduledSyncResult::class.java).skippedWorkouts).containsExactly(skipped)
+    }
+
+    @Test
+    fun `pending copies from earlier dates remain visible after a successful scheduled run`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+            copyOnceSourceAccount = "tp", copyOnceTargetAccount = "icu",
+        )
+        val today = LocalDate.now()
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
+        `when`(service.executeScheduledCopyOnce(request)).thenReturn(CopyWorkoutsResponse(0, 0, today, today, ExternalData.empty()))
+        `when`(service.pendingScheduledCopyOnce(request)).thenReturn(2)
+        WorkoutScheduledJob(service, repository, mapper).job()
+        val saved = org.mockito.Mockito.mockingDetails(repository).invocations.single { it.method.name == "updateLastResult" }
+        val result = mapper.readValue(saved.arguments[1] as String, ScheduledSyncResult::class.java)
+        assertThat(result.failed).isFalse()
+        assertThat(result.pendingCopyOnceOperations).isEqualTo(2)
+    }
+
+    @Test
+    fun `legacy scheduled copy without skip is rejected and existing jobs do not execute`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), false, Platform.INTERVALS, Platform.TRAINING_PEAKS,
+        )
+        val job = WorkoutScheduledJob(service, repository, mapper)
+        assertThrows(IllegalArgumentException::class.java) { job.addRequest(request) }
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
+        job.job()
+        verify(service, org.mockito.Mockito.never()).copyWorkoutsC2C(request.forToday())
+        val saved = org.mockito.Mockito.mockingDetails(repository).invocations.single { it.method.name == "updateLastResult" }
+        assertThat(mapper.readValue(saved.arguments[1] as String, ScheduledSyncResult::class.java).failed).isTrue()
+    }
+
+    @Test
+    fun `real scheduler waits for manual sync and a deleted queued job does not run`() {
+        for (deleteWhileQueued in listOf(false, true)) {
+            val source = mock(WorkoutRepository::class.java)
+            val target = mock(WorkoutRepository::class.java)
+            `when`(source.platform()).thenReturn(Platform.TRAINER_ROAD)
+            `when`(target.platform()).thenReturn(Platform.INTERVALS)
+            val service = WorkoutService(listOf(source, target), emptyList())
+            val repository = mock(ScheduleRequestRepository::class.java)
+            val mapper = ObjectMapperFactory.objectMapper()
+            val today = LocalDate.now()
+            val scheduled = C2CTodayScheduledRequest(
+                listOf(TrainingType.BIKE), true, Platform.TRAINER_ROAD, Platform.INTERVALS,
+                trainerRoadSyncMode = TrainerRoadSyncMode.ADD_MISSING,
+            )
+            val workout = Workout(
+                WorkoutDetails(TrainingType.BIKE, "Workout", null, null, null, ExternalData.empty().withTrainerRoad("1")),
+                today, null,
+            )
+            `when`(source.getTrainerRoadReconciliationSource(today, today))
+                .thenReturn(TrainerRoadReconciliationSource(listOf(workout), emptyList()))
+            val existing = AtomicReference<Workout?>(null)
+            `when`(target.getWorkoutsForReconciliation(today, today)).thenAnswer { listOfNotNull(existing.get()) }
+            val writing = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val foundJob = CountDownLatch(1)
+            val deleted = AtomicBoolean(false)
+            val created = AtomicInteger()
+            org.mockito.Mockito.doAnswer { invocation ->
+                if (invocation.getArgument<List<Workout>>(0).isNotEmpty()) {
+                    writing.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    created.incrementAndGet()
+                    existing.set(workout.copy(details = workout.details.copy(externalData =
+                        workout.details.externalData.withIntervals("10"))))
+                }
+                null
+            }.`when`(target).saveTrainerRoadWorkoutsToCalendar(org.mockito.ArgumentMatchers.anyList())
+            `when`(repository.findAll()).thenAnswer {
+                foundJob.countDown()
+                listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(scheduled)))
+            }
+            `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenAnswer { if (deleted.get()) 0 else 1 }
+            org.mockito.Mockito.doAnswer { deleted.set(true); null }.`when`(repository).deleteById(1)
+            val job = WorkoutScheduledJob(service, repository, mapper)
+            val executor = Executors.newFixedThreadPool(2)
+            try {
+                val manual = executor.submit<CopyWorkoutsResponse> { service.copyWorkoutsC2C(scheduled.forToday()) }
+                assertThat(writing.await(5, TimeUnit.SECONDS)).isTrue()
+                val recurring = executor.submit { job.job() }
+                assertThat(foundJob.await(5, TimeUnit.SECONDS)).isTrue()
+                if (deleteWhileQueued) job.deleteRequest(1)
+                verify(repository, org.mockito.Mockito.never()).claimDueAttempt(anyInt(), anyLong(), anyLong())
+                release.countDown()
+                assertThat(manual.get(5, TimeUnit.SECONDS).copied).isEqualTo(1)
+                recurring.get(5, TimeUnit.SECONDS)
+                assertThat(created.get()).isEqualTo(1)
+                verify(target, org.mockito.Mockito.times(if (deleteWhileQueued) 1 else 2))
+                    .saveTrainerRoadWorkoutsToCalendar(org.mockito.ArgumentMatchers.anyList())
+                if (deleteWhileQueued) {
+                    verify(repository, org.mockito.Mockito.never()).updateLastResult(anyInt(), org.mockito.ArgumentMatchers.anyString())
+                } else {
+                    val saved = org.mockito.Mockito.mockingDetails(repository).invocations.single { it.method.name == "updateLastResult" }
+                    assertThat(mapper.readValue(saved.arguments[1] as String, ScheduledSyncResult::class.java).failed).isFalse()
+                }
+            } finally {
+                release.countDown()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    fun `deleting an active scheduled job lets its provider write finish`() {
+        val source = mock(WorkoutRepository::class.java)
+        val target = mock(WorkoutRepository::class.java)
+        `when`(source.platform()).thenReturn(Platform.TRAINER_ROAD)
+        `when`(target.platform()).thenReturn(Platform.INTERVALS)
+        val service = WorkoutService(listOf(source, target), emptyList())
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val today = LocalDate.now()
+        val scheduled = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.TRAINER_ROAD, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.ADD_MISSING,
+        )
+        val workout = Workout(
+            WorkoutDetails(TrainingType.BIKE, "Workout", null, null, null, ExternalData.empty().withTrainerRoad("1")),
+            today, null,
+        )
+        `when`(source.getTrainerRoadReconciliationSource(today, today))
+            .thenReturn(TrainerRoadReconciliationSource(listOf(workout), emptyList()))
+        `when`(target.getWorkoutsForReconciliation(today, today)).thenReturn(emptyList())
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(scheduled))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
+        val writing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val completed = AtomicBoolean(false)
+        org.mockito.Mockito.doAnswer {
+            writing.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            completed.set(true)
+            null
+        }.`when`(target).saveTrainerRoadWorkoutsToCalendar(org.mockito.ArgumentMatchers.anyList())
+        val job = WorkoutScheduledJob(service, repository, mapper)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val running = executor.submit { job.job() }
+            assertThat(writing.await(5, TimeUnit.SECONDS)).isTrue()
+            job.deleteRequest(1)
+            assertThat(completed.get()).isFalse()
+            release.countDown()
+            running.get(5, TimeUnit.SECONDS)
+            assertThat(completed.get()).isTrue()
+            verify(repository).deleteById(1)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `concurrent scheduler loops wait for the previous loop to finish`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.TRAINER_ROAD, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.ADD_MISSING,
+        )
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val secondStarted = CountDownLatch(1)
+        val secondRead = CountDownLatch(1)
+        val reads = AtomicInteger()
+        `when`(repository.findAll()).thenAnswer {
+            if (reads.incrementAndGet() == 2) secondRead.countDown()
+            listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request)))
+        }
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1, 0)
+        `when`(service.copyWorkoutsC2C(request.forToday())).thenAnswer {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            val today = LocalDate.now()
+            CopyWorkoutsResponse(0, 0, today, today, ExternalData.empty())
+        }
+        val job = WorkoutScheduledJob(service, repository, mapper)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val first = executor.submit { job.job() }
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
+            val second = executor.submit { secondStarted.countDown(); job.job() }
+            assertThat(secondStarted.await(5, TimeUnit.SECONDS)).isTrue()
+            assertThat(secondRead.await(300, TimeUnit.MILLISECONDS)).isFalse()
+            release.countDown()
+            first.get(5, TimeUnit.SECONDS)
+            second.get(5, TimeUnit.SECONDS)
+            verify(service, org.mockito.Mockito.times(1)).copyWorkoutsC2C(request.forToday())
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `scheduled copy once reports an account change without leaking details`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE, intervalMinutes = 60,
+            copyOnceSourceAccount = "tp", copyOnceTargetAccount = "icu",
+        )
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
+        `when`(service.executeScheduledCopyOnce(request)).thenThrow(CopyOnceScheduleAccountChangedException(Platform.TRAINING_PEAKS))
+        WorkoutScheduledJob(service, repository, mapper).job()
+        val result = org.mockito.Mockito.mockingDetails(repository).invocations.single { it.method.name == "updateLastResult" }
+        val saved = mapper.readValue(result.arguments[1] as String, ScheduledSyncResult::class.java)
+        assertThat(saved.failed).isTrue()
+        assertThat(saved.failureReason).isEqualTo(ScheduledSyncFailureReason.COPY_ONCE_ACCOUNT_CHANGED)
     }
 
     @Test
@@ -159,7 +492,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
 
     @Test
     fun `old destructive schedules stay paused while new mirror schedules run`() {
-        val service = mock(WorkoutService::class.java)
+        val service = mockService()
         val repository = mock(ScheduleRequestRepository::class.java)
         `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
         val mapper = ObjectMapperFactory.objectMapper()
@@ -204,7 +537,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
 
     @Test
     fun `invalid and failing jobs do not prevent subsequent jobs`() {
-        val service = mock(WorkoutService::class.java)
+        val service = mockService()
         val repository = mock(ScheduleRequestRepository::class.java)
         `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
         val mapper = ObjectMapperFactory.objectMapper()

@@ -12,6 +12,7 @@ import org.freekode.tp2intervals.domain.workout.SourceEventKey
 import org.freekode.tp2intervals.domain.workout.CopyOnceMarker
 import org.freekode.tp2intervals.domain.workout.CopyOnceCalendarNote
 import org.freekode.tp2intervals.infrastructure.PlatformException
+import org.freekode.tp2intervals.infrastructure.CatchFeignException
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.IntervalsApiClient
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.IntervalsEventLookupClient
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configuration.IntervalsConfigurationRepository
@@ -34,6 +35,7 @@ class IntervalsWorkoutRepository(
 
     override fun calendarTimeZone() = intervalsConfigurationRepository.calendarTimeZone()
 
+    @CatchFeignException(platform = Platform.INTERVALS)
     override fun getWorkoutLocation(id: String): LocalDate? {
         val client = intervalsEventLookupClient
             ?: throw PlatformException(Platform.INTERVALS, "The event lookup service is unavailable")
@@ -48,6 +50,7 @@ class IntervalsWorkoutRepository(
         return event.start_date_local.toLocalDate()
     }
 
+    @CatchFeignException(platform = Platform.INTERVALS)
     override fun getCopyOnceNote(id: String): CopyOnceCalendarNote? {
         val client = intervalsEventLookupClient
             ?: throw PlatformException(Platform.INTERVALS, "The event lookup service is unavailable")

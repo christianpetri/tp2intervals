@@ -17,7 +17,7 @@ import {formatDate} from "utils/date-formatter";
 import {MatDividerModule} from "@angular/material/divider";
 import {DatePipe, NgIf} from "@angular/common";
 import {ConfigurationClient} from "infrastructure/client/configuration.client";
-import {catchError, EMPTY, filter, finalize, of, Subscription, switchMap, tap, throwError, timer} from "rxjs";
+import {catchError, EMPTY, filter, finalize, map, of, Subscription, switchMap, tap, throwError, timer} from "rxjs";
 import {WorkoutClient} from "infrastructure/client/workout.client";
 import {NotificationService} from "infrastructure/notification.service";
 import {MatTooltipModule} from "@angular/material/tooltip";
@@ -115,9 +115,6 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   ])
   platformsInfo: any
   scheduleRequests: any[] = []
-  copyOnceTimezone: string | null = null
-  private copyOnceWindowRequest = 0
-  private copyOnceRangeActive = false
   private schedulePoll?: Subscription
 
   constructor(
@@ -166,7 +163,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   }
 
   scheduleToday() {
-    if (this.isScheduleIntervalInvalid() || this.formGroup.value.trainerRoadSyncMode === 'COPY_ONCE') return
+    if (this.isScheduleIntervalInvalid()) return
     let startDate = null
     let endDate = null
     let direction = this.formGroup.value.direction
@@ -175,6 +172,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     let defaultStartTime = this.formGroup.value.defaultStartTime || null
     let trainerRoadSyncMode = this.isReconciliationSupported(direction) ? this.formGroup.value.trainerRoadSyncMode : null
     let allowStaleRemoval = trainerRoadSyncMode === 'MIRROR' && this.formGroup.value.allowStaleRemoval
+    if (trainerRoadSyncMode === 'COPY_ONCE') skipSynced = true
 
     const intervalMinutes = this.scheduleIntervalPreset.value === 'custom'
       ? this.customIntervalTotalMinutes()
@@ -200,7 +198,20 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
           }),
         )
       }),
-      switchMap(() => this.workoutClient.scheduleCopyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, intervalMinutes)),
+      switchMap(() => trainerRoadSyncMode === 'COPY_ONCE'
+        ? this.workoutClient.previewScheduledCopyOnce(trainingTypes, skipSynced, defaultStartTime, direction, intervalMinutes).pipe(
+            switchMap(({preview, timezone, token}) =>
+              this.dialog.open(SyncPreviewDialogComponent, {
+                data: {...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform,
+                  targetPlatform: direction.targetPlatform, scheduling: true, scheduleTimezone: timezone},
+              }).afterClosed().pipe(
+                filter(confirmed => confirmed === true),
+                map(() => token),
+              ),
+            ),
+          )
+        : of(null)),
+      switchMap(token => this.workoutClient.scheduleCopyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, intervalMinutes, token)),
       tap(() => this.notificationService.success('Scheduled sync job')),
       switchMap(() => this.loadScheduleRequests().pipe(
         catchError(() => {
@@ -290,7 +301,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     const execute = (expectedActions = null, expectedUnidentifiedActivityDates = null) => this.workoutClient.copyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, expectedActions, expectedUnidentifiedActivityDates, copyOnceMoveNotes, allowCopyOnceSourceWrite)
     const sync = trainerRoadSyncMode
       ? this.workoutClient.previewCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, copyOnceMoveNotes).pipe(
-          switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform, targetPlatform: direction.targetPlatform}}).afterClosed().pipe(
+          switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform, targetPlatform: direction.targetPlatform, allowCopyOnceSourceWrite}}).afterClosed().pipe(
             filter(confirmed => confirmed === true),
             switchMap(() => execute(preview.previewActions, preview.unidentifiedActivityDates ?? [])),
           )),
@@ -304,7 +315,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
         `<br>${escapeHtml(workout.date)} - ${escapeHtml(workout.name)}`
       ).join('');
       this.notificationService.success(
-        `Copied: ${response.copied}${trainerRoadSyncMode === 'COPY_ONCE' ? `<br>Existing matches recorded: ${response.adopted ?? 0}<br>Source dates recorded: ${response.trackedDates ?? 0}<br>Move notes written: ${response.moveNotes ?? 0}` : ''}<br>${trainerRoadSyncMode === 'ADD_MISSING' ? 'Existing matches (not checked for changes)' : trainerRoadSyncMode === 'MIRROR' ? 'Unchanged matches' : 'Already synced'}: ${response.alreadySynced}${matches}${trainerRoadSyncMode ? `<br>Updated: ${response.updated}<br>Removed: ${response.removed}${response.skipped ? `<br>Skipped: ${response.skipped} (review manually)` : ''}` : ''}${response.unidentifiedActivityDates?.length ? `<br>Activities without workout IDs on ${response.unidentifiedActivityDates.join(', ')} require manual review.${trainerRoadSyncMode === 'MIRROR' && direction.targetPlatform !== Platform.INTERVALS.key ? ' Marked workouts may have been removed even if they correspond to these activities.' : ''}` : ''}<br>Filtered out by workout type: ${response.filteredOut}<br>From ${response.startDate} to ${response.endDate}`)
+        `Copied: ${response.copied}${trainerRoadSyncMode === 'COPY_ONCE' ? `<br>Existing matches recorded: ${response.adopted ?? 0}<br>Workout dates saved locally: ${response.trackedDates ?? 0}<br>Move notes written: ${response.moveNotes ?? 0}` : ''}<br>${trainerRoadSyncMode === 'ADD_MISSING' ? 'Existing matches (not checked for changes)' : trainerRoadSyncMode === 'MIRROR' ? 'Unchanged matches' : 'Already synced'}: ${response.alreadySynced}${matches}${trainerRoadSyncMode ? `<br>Updated: ${response.updated}<br>Removed: ${response.removed}${response.skipped ? `<br>Skipped: ${response.skipped} (review manually)` : ''}` : ''}${response.unidentifiedActivityDates?.length ? `<br>Activities without workout IDs on ${response.unidentifiedActivityDates.join(', ')} require manual review.${trainerRoadSyncMode === 'MIRROR' && direction.targetPlatform !== Platform.INTERVALS.key ? ' Marked workouts may have been removed even if they correspond to these activities.' : ''}` : ''}<br>Filtered out by workout type: ${response.filteredOut}<br>From ${response.startDate} to ${response.endDate}`)
     })
   }
 
@@ -354,10 +365,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     this.formGroup.patchValue({allowStaleRemoval: false, copyOnceMoveNotes: false, allowCopyOnceSourceWrite: false})
     if (!this.isIntervalsTrainingPeaksPair(this.formGroup.value.direction) &&
       this.formGroup.value.trainerRoadSyncMode === 'COPY_ONCE') {
-      this.copyOnceWindowRequest++
-      this.copyOnceRangeActive = false
-      this.copyOnceTimezone = null
-      this.formGroup.patchValue({trainerRoadSyncMode: 'ADD_MISSING', horizon: '2'})
+      this.formGroup.patchValue({trainerRoadSyncMode: 'ADD_MISSING'})
     }
     this.setDefaultScheduleInterval()
     if (this.isReconciliationSupported(this.formGroup.value.direction)) this.applyHorizon()
@@ -373,35 +381,6 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     }
     if (this.formGroup.value.trainerRoadSyncMode !== 'COPY_ONCE') {
       this.formGroup.patchValue({copyOnceMoveNotes: false, allowCopyOnceSourceWrite: false})
-    }
-    if (this.formGroup.value.trainerRoadSyncMode === 'COPY_ONCE') {
-      const requestId = ++this.copyOnceWindowRequest
-      this.copyOnceRangeActive = true
-      this.copyOnceTimezone = null
-      this.formGroup.patchValue({horizon: 'custom', startDate: null, endDate: null})
-      this.workoutClient.getCopyOnceDefaultWindow().pipe(
-        catchError(() => {
-          if (requestId === this.copyOnceWindowRequest && this.formGroup.value.trainerRoadSyncMode === 'COPY_ONCE') {
-            this.notificationService.error('Could not determine the athlete timezone. Select the Copy once date range manually.')
-          }
-          return EMPTY
-        }),
-      ).subscribe(window => {
-        if (requestId !== this.copyOnceWindowRequest || this.formGroup.value.trainerRoadSyncMode !== 'COPY_ONCE' ||
-          this.formGroup.value.startDate || this.formGroup.value.endDate) return
-        const parseDate = (date: string) => {
-          const [year, month, day] = date.split('-').map(Number)
-          return new Date(year, month - 1, day)
-        }
-        this.copyOnceTimezone = window.timezone
-        this.formGroup.patchValue({startDate: parseDate(window.startDate), endDate: parseDate(window.endDate)})
-      })
-    } else if (this.copyOnceRangeActive) {
-      this.copyOnceWindowRequest++
-      this.copyOnceRangeActive = false
-      this.copyOnceTimezone = null
-      this.formGroup.patchValue({horizon: '2'})
-      this.applyHorizon()
     }
   }
 

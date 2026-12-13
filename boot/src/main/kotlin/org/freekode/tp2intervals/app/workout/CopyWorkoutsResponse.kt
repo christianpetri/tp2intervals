@@ -23,6 +23,14 @@ enum class SkippedSyncReason {
     COPY_ONCE_DATES_DIFFER,
 }
 
+enum class CopyOnceDestinationCheck {
+    NOT_FOUND_OR_INACCESSIBLE,
+    LOOKUP_FAILED,
+    MULTIPLE_MATCHES,
+}
+
+data class CopyOncePossibleDestination(val id: String, val date: LocalDate)
+
 data class SkippedSyncWorkout(
     val date: LocalDate,
     val name: String,
@@ -36,6 +44,8 @@ data class SkippedSyncWorkout(
     val targetEventIds: List<String> = emptyList(),
     val outsideDate: LocalDate? = null,
     val relatedDate: LocalDate? = null,
+    val destinationCheck: CopyOnceDestinationCheck? = null,
+    val possibleDestinations: List<CopyOncePossibleDestination> = emptyList(),
 )
 
 data class MatchedSyncWorkout(

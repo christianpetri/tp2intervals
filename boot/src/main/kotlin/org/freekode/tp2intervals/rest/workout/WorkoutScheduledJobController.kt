@@ -13,6 +13,10 @@ import org.springframework.web.bind.annotation.RestController
 class WorkoutScheduledJobController(
     private val workoutScheduledJob: WorkoutScheduledJob
 ) {
+    @PostMapping("/api/workout/copy-calendar-to-calendar/schedule/preview")
+    fun previewCopyOnceSchedule(@RequestBody request: C2CTodayScheduledRequest) =
+        workoutScheduledJob.previewCopyOnce(request)
+
     @PostMapping("/api/workout/copy-calendar-to-calendar/schedule")
     fun scheduleC2CTodayRequest(@RequestBody request: C2CTodayScheduledRequest) {
         workoutScheduledJob.addRequest(request)
