@@ -62,11 +62,12 @@ jobs:
           wait_for_app
           test "$(docker exec tp2intervals-pr129-test id -u)" = 10001
           curl --fail --silent http://127.0.0.1:8080/ | grep -qi '<html'
-          curl --fail --silent -X PUT -H 'Content-Type: application/json' \
-            -d '{"config":{"generic.beta-features-enabled":"true"}}' \
-            http://127.0.0.1:8080/api/configuration
+          curl --fail --silent http://127.0.0.1:8080/api/configuration |
+            jq -e '.config["generic.beta-features-enabled"] == "false"' > /dev/null
           docker stop tp2intervals-pr129-test
           docker rm tp2intervals-pr129-test
+          volume_path="$(docker volume inspect -f '{{.Mountpoint}}' tp2intervals-pr129-test-data)"
+          sudo python3 -c 'import sqlite3, sys; db=sqlite3.connect(sys.argv[1]); cur=db.execute("UPDATE config SET value = ? WHERE key = ?", ("true", "generic.beta-features-enabled")); assert cur.rowcount == 1; db.commit(); db.close()' "$volume_path/tp2intervals.sqlite"
           docker run -d --name tp2intervals-pr129-test -p 127.0.0.1:8080:8080 \
             -v tp2intervals-pr129-test-data:/data tp2intervals-pr129-test
           wait_for_app
