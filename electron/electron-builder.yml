@@ -14,6 +14,7 @@ asarUnpack:
 
 win:
   executableName: tp2intervals
+  signAndEditExecutable: false
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
