@@ -3,6 +3,11 @@ name: Build PR
 on:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_test_image:
+        description: Publish a separate PR 129 GHCR test image after smoke testing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,26 +25,85 @@ jobs:
       artifact-retention-days: 14
       provider-free: true
 
-  docker-image:
-    if: ${{ false }}
-    needs:
-      - jar
+  docker-test-image:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.publish_test_image && github.repository == 'christianpetri/tp2intervals' }}
+    needs: jar
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    uses: ./.github/workflows/workflow-docker-image-new.yml
-    with:
-      jar-name: tp2intervals
-      jar-artifact-name: tp2intervals-jar
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: tp2intervals-jar
+          path: artifact
+      - name: Build test image
+        run: docker build -f .github/docker/Dockerfile.test --build-arg JAR_PATH=artifact/tp2intervals.jar -t tp2intervals-pr129-test .
+      - name: Test startup and database persistence
+        run: |
+          set -euo pipefail
+          wait_for_app() {
+            for attempt in $(seq 1 60); do
+              if curl --fail --silent http://127.0.0.1:8080/actuator/health | grep -q '"UP"'; then
+                return 0
+              fi
+              if [ "$(docker inspect -f '{{.State.Running}}' tp2intervals-pr129-test)" != true ]; then
+                break
+              fi
+              sleep 2
+            done
+            docker logs tp2intervals-pr129-test
+            return 1
+          }
+          docker volume create tp2intervals-pr129-test-data
+          docker run -d --name tp2intervals-pr129-test -p 127.0.0.1:8080:8080 \
+            -v tp2intervals-pr129-test-data:/data tp2intervals-pr129-test
+          wait_for_app
+          test "$(docker exec tp2intervals-pr129-test id -u)" = 10001
+          curl --fail --silent http://127.0.0.1:8080/ | grep -qi '<html'
+          curl --fail --silent -X PUT -H 'Content-Type: application/json' \
+            -d '{"config":{"generic.beta-features-enabled":"true"}}' \
+            http://127.0.0.1:8080/api/configuration
+          docker stop tp2intervals-pr129-test
+          docker rm tp2intervals-pr129-test
+          docker run -d --name tp2intervals-pr129-test -p 127.0.0.1:8080:8080 \
+            -v tp2intervals-pr129-test-data:/data tp2intervals-pr129-test
+          wait_for_app
+          curl --fail --silent http://127.0.0.1:8080/api/configuration |
+            jq -e '.config["generic.beta-features-enabled"] == "true"' > /dev/null
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish uniquely tagged test image
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/tp2intervals-pr129-test
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          image="${IMAGE,,}:test-${SHA:0:12}-${RUN_ID}"
+          docker tag tp2intervals-pr129-test "$image"
+          docker push "$image"
+          echo "Test image: \`$image\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify anonymous pull
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/tp2intervals-pr129-test
+          SHA: ${{ github.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          docker logout ghcr.io
+          docker pull "${IMAGE,,}:test-${SHA:0:12}-${RUN_ID}"
 
   electron:
-    needs:
-      - jar
+    needs: jar
     strategy:
       matrix:
         environment:
           - os: ubuntu-latest
           - os: windows-latest
-
     uses: ./.github/workflows/workflow-electron.yml
     with:
       jar-name: tp2intervals
