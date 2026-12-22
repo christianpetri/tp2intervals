@@ -20,6 +20,7 @@ data class CopyFromCalendarToCalendarRequest(
     val expectedUnidentifiedActivityDates: List<LocalDate>? = null,
     val copyOnceMoveNotes: Boolean = false,
     val allowCopyOnceSourceWrite: Boolean = false,
+    val selectedAddActions: List<SyncPlanAction>? = null,
 )
 
 enum class TrainerRoadSyncMode {

@@ -114,3 +114,40 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+.copy-once-settings {
+  margin-bottom: 16px;
+}
+
+.copy-once-settings-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.copy-once-settings-fields .form-field {
+  width: 100%;
+}
+
+.copy-once-settings-help {
+  color: #555;
+  line-height: 1.4;
+  margin: 4px 0 8px;
+}
+
+.copy-once-settings-unsaved,
+.copy-once-settings-error,
+.copy-once-settings-scheduled-note {
+  margin: 8px 0;
+}
+
+.copy-once-settings-unsaved,
+.copy-once-settings-error {
+  color: #b3261e;
+}
+
+@media (max-width: 600px) {
+  .copy-once-settings-fields {
+    grid-template-columns: 1fr;
+  }
+}

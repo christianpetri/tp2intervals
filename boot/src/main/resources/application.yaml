@@ -16,18 +16,21 @@ spring:
           default:
             loggerLevel: none
           IntervalsApiClient:
-            loggerLevel: full
+            loggerLevel: basic
           TrainingPeaksReconciliationApiClient:
-            loggerLevel: full
+            loggerLevel: basic
           TrainerRoadApiClient:
-            loggerLevel: full
-  jackson:
+            loggerLevel: basic
+  jackson2:
     default-property-inclusion: non_null
     time-zone: UTC
     deserialization:
       adjust-dates-to-context-time-zone: false
     serialization:
       fail-on-empty-beans: false
+  http:
+    converters:
+      preferred-json-mapper: jackson2
   datasource:
     url: jdbc:sqlite:tp2intervals.sqlite
     driver-class-name: org.sqlite.JDBC
@@ -40,7 +43,7 @@ spring:
 
 server:
   error:
-    include-message: always
+    include-message: never
 
 management:
   info:
@@ -50,8 +53,6 @@ management:
     web:
       exposure:
         include: 'health,info,loggers'
-      cors:
-        allowed-origins: '*'
   endpoint:
     loggers:
       enabled: true

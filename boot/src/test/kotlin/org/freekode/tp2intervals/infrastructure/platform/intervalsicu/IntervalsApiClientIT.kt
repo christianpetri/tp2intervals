@@ -167,8 +167,13 @@ class IntervalsApiClientIT {
             .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
         wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[$original]")))
         wireMock.stubFor(get(urlEqualTo("$tpBase/1001")).willReturn(okJson(original)))
-        wireMock.stubFor(get(urlPathEqualTo(collection)).willReturn(okJson("[]")))
-        wireMock.stubFor(post(urlEqualTo(collection)).willReturn(okJson("""{"id":8101}""")))
+        val copiedEvent = """[{"id":8101,"name":"Workout","description":"Original","start_date_local":"2026-11-23T00:00:00","category":"WORKOUT","type":"Ride","external_id":"tp2i:v1:tp:1001"}]"""
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("copy-once-external-id")
+            .whenScenarioStateIs("Started").willReturn(okJson("[]")))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("copy-once-external-id")
+            .whenScenarioStateIs("Created").willReturn(okJson(copiedEvent)))
+        wireMock.stubFor(post(urlEqualTo(collection)).inScenario("copy-once-external-id")
+            .whenScenarioStateIs("Started").willSetStateTo("Created").willReturn(okJson("""{"id":8101}""")))
         val day = LocalDate.of(2026, 11, 23)
         val request = CopyFromCalendarToCalendarRequest(
             day, day, listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
@@ -177,16 +182,20 @@ class IntervalsApiClientIT {
         val preview = workoutService.previewTrainerRoadSync(request)
         assertEquals(1, preview.copied)
         workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
-        val missing = workoutService.previewTrainerRoadSync(request)
-        assertEquals(0, missing.copied)
-        assertEquals(org.freekode.tp2intervals.app.workout.SkippedSyncReason.COPY_ONCE_MISSING,
-            missing.skippedWorkouts.single().reason)
+        val matched = workoutService.previewTrainerRoadSync(request)
+        assertEquals(0, matched.copied)
+        assertEquals(1, matched.alreadySynced)
+        assertEquals("1001", matched.matchedWorkouts.single().sourceId)
+        assertEquals("8101", matched.matchedWorkouts.single().intervalsId)
         wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
+        wireMock.verify(postRequestedFor(urlEqualTo(collection))
+            .withRequestBody(matchingJsonPath("$.external_id", equalTo("tp2i:v1:tp:1001"))))
         wireMock.verify(0, putRequestedFor(urlEqualTo("$tpBase/1001")))
         wireMock.verify(getRequestedFor(urlEqualTo("$tpBase/2026-11-23/2026-11-23")))
         wireMock.verify(getRequestedFor(urlPathEqualTo(collection))
-            .withQueryParam("oldest", equalTo("2026-11-09"))
-            .withQueryParam("newest", equalTo("2026-12-07")))
+            .withQueryParam("oldest", equalTo("2026-08-25"))
+            .withQueryParam("newest", equalTo("2027-02-21"))
+            .withQueryParam("category", equalTo("WORKOUT")))
     }
 
     @Test
@@ -223,7 +232,7 @@ class IntervalsApiClientIT {
     }
 
     @Test
-    fun `copy once through real provider clients preserves a deleted destination as missing`() {
+    fun `copy once does not trust a source marker when the external ID is absent remotely`() {
         val collection = "/api/v1/athlete/i112233/events"
         val tpBase = "/fitness/v6/athletes/123/workouts"
         val tpDate = "$tpBase/2026-11-23/2026-11-23"
@@ -261,10 +270,11 @@ class IntervalsApiClientIT {
         workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, allowCopyOnceSourceWrite = true))
         val afterDeletion = workoutService.previewTrainerRoadSync(request)
 
-        assertEquals(0, afterDeletion.copied)
-        assertEquals(org.freekode.tp2intervals.app.workout.SkippedSyncReason.COPY_ONCE_MISSING,
-            afterDeletion.skippedWorkouts.single().reason)
+        assertEquals(1, afterDeletion.copied)
+        assertEquals(0, afterDeletion.skipped)
         wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
+        wireMock.verify(postRequestedFor(urlEqualTo(collection))
+            .withRequestBody(matchingJsonPath("$.external_id", equalTo("tp2i:v1:tp:10"))))
         wireMock.verify(putRequestedFor(urlEqualTo("$tpBase/10"))
             .withRequestBody(matchingJsonPath("$.description", equalTo("Original\n$marker"))))
     }

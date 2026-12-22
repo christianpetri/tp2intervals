@@ -42,6 +42,37 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).not.toContain('Your selected workouts are already');
   });
 
+  it('selects all additions by default and allows choosing exactly one', () => {
+    const actions = [
+      {action: 'ADD', date: '2026-11-24', name: 'First', trainerRoadId: '123', intervalsId: null},
+      {action: 'ADD', date: '2026-11-25', name: 'Second', trainerRoadId: '456', intervalsId: null},
+    ];
+    TestBed.configureTestingModule({
+      imports: [SyncPreviewDialogComponent],
+      providers: [
+        {provide: MAT_DIALOG_DATA, useValue: {...preview, copied: 2, previewActions: actions}},
+        {provide: MatDialogRef, useValue: {close: () => {}}},
+      ],
+    });
+    const fixture = TestBed.createComponent(SyncPreviewDialogComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    expect(component.selectedAddResult.selectedAddActions).toEqual(actions);
+    expect(fixture.nativeElement.textContent).toContain('2 of 2 selected to add');
+    const buttons = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>);
+    buttons.find(button => button.textContent?.includes('Select none'))!.click();
+    fixture.detectChanges();
+    expect((fixture.nativeElement.querySelector('mat-dialog-actions button:last-child') as HTMLButtonElement).disabled).toBeTrue();
+    const checkboxes = fixture.nativeElement.querySelectorAll('mat-checkbox input') as NodeListOf<HTMLInputElement>;
+    checkboxes[1].click();
+    fixture.detectChanges();
+    expect(component.selectedAddResult.selectedAddActions).toEqual([actions[1]]);
+    expect(fixture.nativeElement.textContent).toContain('1 of 2 selected to add');
+    buttons.find(button => button.textContent?.includes('Select all'))!.click();
+    fixture.detectChanges();
+    expect(component.selectedAddCount).toBe(2);
+  });
+
   it('warns about unidentified activities in mirror mode and identifies the affected event', () => {
     const text = render({
       ...preview,
@@ -86,6 +117,13 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).toContain('Destination TrainerRoad occurrence ID: target');
     expect(text).toContain('Intervals.icu event ID: 456');
     expect(text).toContain('TrainingPeaks workout ID: 789');
+  });
+
+  it('explains why Mirror cannot update an unverified raw TrainingPeaks ID', () => {
+    const text = describeSkippedWorkout({date: '2026-11-28', name: 'Workout', sourcePlatform: 'TRAINING_PEAKS',
+      sourceId: '123', intervalsIds: ['456'], reason: 'UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID'});
+    expect(text).toContain('raw external ID has no matching TrainingPeaks description marker');
+    expect(text).toContain('Mirror will not update it until reviewed');
   });
 
   it('handles older skipped results with no optional event identities', () => {
@@ -177,8 +215,8 @@ describe('SyncPreviewDialogComponent', () => {
       scheduleTimezone: 'Europe/Zurich', alreadySynced: 0, filteredOut: 0, unidentifiedActivityDates: []});
     expect(text).toContain('No changes planned today.');
     expect(text).toContain('Each run checks today in Europe/Zurich');
-    expect(text).toContain('destination is searched 14 days before and after today');
-    expect(text).toContain('Unrecorded copies beyond that search');
+    expect(text).toContain('destination is searched 14 days before and after the selected range');
+    expect(text).toContain('Copies outside this search window may be copied again');
     expect(text).toContain('Future runs check the calendars again and may copy new workouts automatically.');
     expect(text).toContain('Create recurring job');
     expect(text).not.toContain('Sync workouts');
@@ -200,6 +238,29 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).toContain('source and destination dates differ; neither workout will be changed');
     expect(text).toContain('linked destination date: 2026-11-24');
     expect(text).not.toContain('which one moved');
+  });
+
+  it('shows the external-ID search window and the matched Intervals.icu event date', () => {
+    const text = render({
+      ...preview,
+      trainerRoadSyncMode: 'COPY_ONCE',
+      sourcePlatform: 'TRAINING_PEAKS',
+      targetPlatform: 'INTERVALS',
+      copied: 1,
+      copyOnceLookbackDays: 30,
+      copyOnceLookaheadDays: 60,
+      matchedWorkouts: [{
+        date: '2026-11-24', name: 'Moved', sourcePlatform: 'TRAINING_PEAKS',
+        sourceId: '123', intervalsId: '456', targetDate: '2026-11-22',
+      }],
+      previewActions: [{action: 'ADD', date: '2026-11-24', name: 'Ready',
+        sourcePlatform: 'TRAINING_PEAKS', sourceId: '124', intervalsId: null}],
+    });
+    expect(text).toContain('external-ID duplicate check searches 30 days before and 60 days after the selected range');
+    expect(text).toContain('Ready to copy: 1');
+    expect(text).toContain('Already exists: 1');
+    expect(text).toContain('Date changed (included in Already exists): 1');
+    expect(text).toContain('Intervals.icu copy: 2026-11-22 (event ID 456) · date mismatch; no automatic move');
   });
 
   it('retains the outside date in scheduled job results', () => {

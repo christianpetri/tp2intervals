@@ -63,11 +63,15 @@ Coach account
 
 ### Calendar sync
 
-- **Add missing** copies workouts that do not match an existing destination event.
-- **Copy once** (TrainingPeaks ↔ Intervals.icu) leaves confirmed copies unchanged and uses a local ledger to avoid recreating missing copies.
+- **Add missing** copies workouts that do not match an existing destination event. In a manual preview, all additions are selected by default; deselect any you do not want.
+- **Copy once** (TrainingPeaks ↔ Intervals.icu) leaves confirmed copies unchanged. For TrainingPeaks → Intervals.icu, a copy is recognized only by the event's `external_id`; the local ledger is not authoritative.
 - **Mirror** can change existing workouts and, depending on the destination, remove eligible workouts. Preview changes carefully.
 
 Manual sync offers a preview; recurring jobs sync today. Back up app data, including the ledger: recovery after data loss is not guaranteed. Uncertain matches and provider writes may require manual review.
+
+For TrainingPeaks → Intervals.icu, all three modes write `tp2i:v1:tp:<workout-id>` as the event `external_id` and recognize older raw TrainingPeaks IDs. Copy once searches the selected range plus configurable lookback/lookahead windows (90 days each by default; 1–365 days). If no matching ID is found, a previously deleted copy or an event outside the window may be copied again. Multiple matches are skipped for review; a matched event on a different date is not moved.
+
+Mirror skips raw numeric IDs that lack a matching TrainingPeaks description marker, because they may belong to another integration. An unresolved Copy once move note is reported and blocks a new copy when no matching event is found.
 
 See the [calendar sync guide](doc/calendar-sync.md) for mode details, scheduling, recovery limits, and safety warnings.
 
@@ -134,9 +138,11 @@ java -Dserver.port=9090 -jar tp2intervals.jar
 ### Docker
 Docker image publication is currently paused; existing images may still be available.
 Maintainers can use the [Docker CI handoff](doc/docker-ci.md) to review and restore it.
-The release image example below mounts a database file; create that file on the host
-before starting Compose and back it up. It is not the `/data` mount used by the
-separate test image.
+The existing release image example below mounts a database file; create that file on
+the host before starting Compose and back it up. The current repository Dockerfile
+instead uses `/data` and is not yet published as this release image. Do not change
+the mount when using an existing release image. The `latest` tag can change; use
+a known version or digest after verifying that it uses the same database path.
 
 ```yaml
 services:

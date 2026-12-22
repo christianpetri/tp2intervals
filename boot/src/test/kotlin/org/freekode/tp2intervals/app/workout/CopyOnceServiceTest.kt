@@ -3,6 +3,7 @@ package org.freekode.tp2intervals.app.workout
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.TrainingType
+import org.freekode.tp2intervals.app.confguration.CopyOnceWindowSettings
 import org.freekode.tp2intervals.domain.librarycontainer.LibraryContainer
 import org.freekode.tp2intervals.domain.workout.CopyOnceMarker
 import org.freekode.tp2intervals.domain.workout.CopyOnceCalendarNote
@@ -70,6 +71,84 @@ class CopyOnceServiceTest {
     }
 
     @Test
+    fun `TrainingPeaks to Intervals duplicate search uses configured range around selected dates`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+
+        assertEquals(1, service.preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS)).copied)
+        assertEquals(date.minusDays(90) to date.plusDays(90), target.lastCopyOnceSearch)
+        assertEquals(
+            1,
+            service.preview(
+                request(Platform.TRAINING_PEAKS, Platform.INTERVALS),
+                CopyOnceWindowSettings(30, 60),
+            ).copied,
+        )
+        assertEquals(date.minusDays(30) to date.plusDays(60), target.lastCopyOnceSearch)
+    }
+
+    @Test
+    fun `TrainingPeaks to Intervals rejects an inverted selected range before searching`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        val service = CopyOnceService(listOf(source, target), jdbc)
+
+        assertThrows(PlatformException::class.java) {
+            service.preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS)
+                .copy(startDate = date.plusDays(1), endDate = date))
+        }
+        assertEquals(null, target.lastCopyOnceSearch)
+    }
+
+    @Test
+    fun `TrainingPeaks to Intervals matches prefixed and legacy raw external IDs and reports date mismatch`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(date = date.plusDays(4)))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+
+        val matched = service.preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
+        assertEquals(0, matched.copied)
+        assertEquals(1, matched.alreadySynced)
+        assertEquals(date.plusDays(4), matched.matchedWorkouts.single().targetDate)
+        assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, matched.skippedWorkouts.single().reason)
+
+        target.workouts.clear()
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "202").copy(intervalsExternalId = "tp2i:v1:tp:101"))
+        val prefixed = service.preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
+        assertEquals(0, prefixed.copied)
+        assertEquals(1, prefixed.alreadySynced)
+
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "203"))
+        val duplicate = service.preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
+        assertEquals(0, duplicate.copied)
+        assertEquals(CopyOnceDestinationCheck.MULTIPLE_MATCHES, duplicate.skippedWorkouts.single().destinationCheck)
+        assertEquals(setOf("202", "203"), duplicate.skippedWorkouts.single().intervalsIds.toSet())
+    }
+
+    @Test
+    fun `TrainingPeaks to Intervals ignores stale local copy mapping when external ID is absent`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        jdbc.update(
+            "INSERT INTO copy_once_records (source_platform, source_account, source_id, target_platform, target_account, state, target_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "TRAINING_PEAKS", "tp", "101", "INTERVALS", "icu", "CONFIRMED", "999",
+        )
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS)
+        val preview = service.preview(request)
+
+        assertEquals(1, preview.copied)
+        service.execute(request.copy(expectedActions = preview.previewActions))
+        assertEquals(1, target.createCount)
+        assertEquals("CONFIRMED", jdbc.queryForObject("SELECT state FROM copy_once_records", String::class.java))
+    }
+
+    @Test
     fun `copy once without a source marker uses ledger in both directions`() {
         for ((sourcePlatform, targetPlatform) in listOf(
             Platform.TRAINING_PEAKS to Platform.INTERVALS,
@@ -91,10 +170,15 @@ class CopyOnceServiceTest {
             assertEquals(1, service.preview(request).alreadySynced)
             target.workouts.clear()
             val missing = service.preview(request)
-            assertEquals(0, missing.copied)
-            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, missing.skippedWorkouts.single().reason)
-            service.execute(request.copy(expectedActions = missing.previewActions))
-            assertEquals(1, target.createCount)
+            if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
+                assertEquals(1, missing.copied)
+                assertTrue(missing.skippedWorkouts.isEmpty())
+            } else {
+                assertEquals(0, missing.copied)
+                assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, missing.skippedWorkouts.single().reason)
+                service.execute(request.copy(expectedActions = missing.previewActions))
+                assertEquals(1, target.createCount)
+            }
             jdbc.update("DELETE FROM copy_once_records")
         }
     }
@@ -108,7 +192,8 @@ class CopyOnceServiceTest {
         val service = CopyOnceService(listOf(source, target), jdbc)
         val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
         val preview = service.preview(request)
-        assertEquals(1, preview.adopted)
+        assertEquals(1, preview.alreadySynced)
+        assertEquals(0, preview.adopted)
         service.execute(request.copy(expectedActions = preview.previewActions))
         assertEquals("Original", source.workouts.single().details.description)
         assertEquals(1, service.preview(request).alreadySynced)
@@ -138,12 +223,12 @@ class CopyOnceServiceTest {
 
     @Test
     fun `failed adoption revalidation releases the claim before any provider write`() {
-        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
-        val target = FakeRepository(Platform.INTERVALS, "icu")
-        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
-        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201"))
+        val source = FakeRepository(Platform.INTERVALS, "icu")
+        val target = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        source.workouts.add(workout(Platform.INTERVALS, "101", "Original"))
+        target.workouts.add(targetWorkout(Platform.TRAINING_PEAKS, "101", "201"))
         val service = CopyOnceService(listOf(source, target), jdbc)
-        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS)
+        val request = request(Platform.INTERVALS, Platform.TRAINING_PEAKS)
         val preview = service.preview(request)
         var reads = 0
         target.beforeReconciliation = {
@@ -163,16 +248,69 @@ class CopyOnceServiceTest {
         val target = FakeRepository(Platform.INTERVALS, "icu")
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
         val service = CopyOnceService(listOf(source, target), jdbc)
-        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(copyOnceMoveNotes = true)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(copyOnceMoveNotes = true, allowCopyOnceSourceWrite = false)
         service.execute(request.copy(expectedActions = service.preview(request).previewActions))
-        jdbc.update("UPDATE copy_once_records SET note_state = 'PENDING'")
+        jdbc.update("UPDATE copy_once_records SET note_state = 'PENDING', note_id = '301', note_description = 'pending note'")
         target.workouts.clear()
-        val reasons = service.preview(request).skippedWorkouts.map { it.reason }.toSet()
-        assertEquals(setOf(SkippedSyncReason.COPY_ONCE_MISSING, SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN), reasons)
+        val before = jdbc.queryForMap("SELECT * FROM copy_once_records")
+        for (moveNotes in listOf(false, true)) {
+            val current = request.copy(copyOnceMoveNotes = moveNotes)
+            val preview = service.preview(current)
+            assertEquals(0, preview.copied)
+            assertEquals(listOf(SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN),
+                preview.skippedWorkouts.map { it.reason })
+            service.execute(current.copy(expectedActions = preview.previewActions))
+        }
+        assertEquals(1, target.createCount)
+        assertEquals(before, jdbc.queryForMap("SELECT * FROM copy_once_records"))
     }
 
     @Test
-    fun `a source marker conflicting with a local-only record remains uncertain`() {
+    fun `pending move note remains visible when a different destination matches`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+        service.execute(request.copy(expectedActions = service.preview(request).previewActions))
+        jdbc.update("UPDATE copy_once_records SET note_state = 'PENDING'")
+        target.workouts.clear()
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "999"))
+        for (moveNotes in listOf(false, true)) {
+            val preview = service.preview(request.copy(copyOnceMoveNotes = moveNotes))
+            assertEquals(1, preview.alreadySynced)
+            assertEquals(0, preview.copied)
+            assertEquals(SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN, preview.skippedWorkouts.single().reason)
+            assertEquals(listOf("201"), preview.skippedWorkouts.single().intervalsIds)
+            assertTrue(preview.previewActions.isEmpty())
+        }
+    }
+
+    @Test
+    fun `a move note becoming pending after planning cannot be deleted by a copy claim`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+        service.execute(request.copy(expectedActions = service.preview(request).previewActions))
+        target.workouts.clear()
+        val preview = service.preview(request)
+        assertEquals(1, preview.copied)
+        source.beforeLocation = {
+            jdbc.update("UPDATE copy_once_records SET note_state = 'PENDING', note_id = '301', note_description = 'pending note'")
+        }
+        assertThrows(PlatformException::class.java) {
+            service.execute(request.copy(expectedActions = preview.previewActions))
+        }
+        assertEquals(1, target.createCount)
+        assertEquals("PENDING", jdbc.queryForObject("SELECT note_state FROM copy_once_records", String::class.java))
+        assertEquals("301", jdbc.queryForObject("SELECT note_id FROM copy_once_records", String::class.java))
+        assertEquals("pending note", jdbc.queryForObject("SELECT note_description FROM copy_once_records", String::class.java))
+    }
+
+    @Test
+    fun `TrainingPeaks external ID remains authoritative when markers or local mappings disagree`() {
         val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
         val target = FakeRepository(Platform.INTERVALS, "icu")
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
@@ -184,21 +322,21 @@ class CopyOnceServiceTest {
         target.workouts[0] = target.workouts.single().copy(date = date.plusDays(2))
         val preview = service.preview(request)
         assertEquals(0, preview.copied)
-        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
+        assertEquals(1, preview.alreadySynced)
+        assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, preview.skippedWorkouts.single().reason)
         assertEquals(date.plusDays(2), preview.skippedWorkouts.single().relatedDate)
         target.workouts[0] = target.workouts.single().copy(date = date.plusDays(20))
         assertEquals(date.plusDays(20), service.preview(request).skippedWorkouts.single().relatedDate)
         target.failLookup = true
-        val failed = service.preview(request).skippedWorkouts.single()
-        assertEquals(null, failed.relatedDate)
-        assertEquals(CopyOnceDestinationCheck.LOOKUP_FAILED, failed.destinationCheck)
+        val lookupIndependent = service.preview(request)
+        assertEquals(1, lookupIndependent.alreadySynced)
+        assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, lookupIndependent.skippedWorkouts.single().reason)
         target.failLookup = false
         target.workouts.clear()
         target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "999").copy(date = date.minusDays(1)))
-        val missing = service.preview(request).skippedWorkouts.single()
-        assertEquals(CopyOnceDestinationCheck.NOT_FOUND_OR_INACCESSIBLE, missing.destinationCheck)
-        assertEquals(listOf(CopyOncePossibleDestination("999", date.minusDays(1))), missing.possibleDestinations)
-        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, missing.reason)
+        val missing = service.preview(request)
+        assertEquals(1, missing.alreadySynced)
+        assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, missing.skippedWorkouts.single().reason)
         assertEquals(1, target.createCount)
     }
 
@@ -217,11 +355,17 @@ class CopyOnceServiceTest {
             target.workouts.clear()
             target.workouts.add(targetWorkout(targetPlatform, "101", "999").copy(date = date.plusDays(2)))
             val result = service.preview(request)
-            val skipped = result.skippedWorkouts.single()
-            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, skipped.reason)
-            assertEquals(listOf(CopyOncePossibleDestination("999", date.plusDays(2))), skipped.possibleDestinations)
-            assertEquals(0, result.copied)
-            assertEquals(0, result.adopted)
+            if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
+                assertEquals(1, result.alreadySynced)
+                assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, result.skippedWorkouts.single().reason)
+                assertEquals(0, result.copied)
+            } else {
+                val skipped = result.skippedWorkouts.single()
+                assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, skipped.reason)
+                assertEquals(listOf(CopyOncePossibleDestination("999", date.plusDays(2))), skipped.possibleDestinations)
+                assertEquals(0, result.copied)
+                assertEquals(0, result.adopted)
+            }
             jdbc.update("DELETE FROM copy_once_records")
         }
     }
@@ -258,8 +402,8 @@ class CopyOnceServiceTest {
             service.execute(request.copy(expectedActions = service.preview(request).previewActions))
         }
         val preview = service.preview(request)
-        assertEquals(0, preview.copied)
-        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
+        assertEquals(1, preview.alreadySynced)
+        assertTrue(preview.skippedWorkouts.isEmpty())
         assertEquals("PENDING", jdbc.queryForObject("SELECT state FROM copy_once_records", String::class.java))
         assertEquals("Original", source.workouts.single().details.description)
         assertEquals(1, target.createCount)
@@ -303,16 +447,25 @@ class CopyOnceServiceTest {
             assertTrue(source.workouts.single().details.description!!.startsWith("Original text\n"))
             target.workouts.clear()
             val afterDeletion = service.preview(request)
-            assertEquals(0, afterDeletion.copied)
-            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterDeletion.skippedWorkouts.single().reason)
-            assertEquals(listOf("201"), if (targetPlatform == Platform.INTERVALS)
-                afterDeletion.skippedWorkouts.single().intervalsIds else afterDeletion.skippedWorkouts.single().trainingPeaksIds)
-            service.execute(request.copy(expectedActions = afterDeletion.previewActions))
-            assertEquals(1, target.createCount)
+            if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
+                assertEquals(1, afterDeletion.copied)
+                service.execute(request.copy(expectedActions = afterDeletion.previewActions))
+                assertEquals(2, target.createCount)
+            } else {
+                assertEquals(0, afterDeletion.copied)
+                assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterDeletion.skippedWorkouts.single().reason)
+                service.execute(request.copy(expectedActions = afterDeletion.previewActions))
+                assertEquals(1, target.createCount)
+            }
             jdbc.update("DELETE FROM copy_once_records")
             val afterDatabaseLoss = service.preview(request)
-            assertEquals(0, afterDatabaseLoss.copied)
-            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterDatabaseLoss.skippedWorkouts.single().reason)
+            if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
+                assertEquals(1, afterDatabaseLoss.alreadySynced)
+                assertEquals(0, afterDatabaseLoss.copied)
+            } else {
+                assertEquals(0, afterDatabaseLoss.copied)
+                assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterDatabaseLoss.skippedWorkouts.single().reason)
+            }
         }
     }
 
@@ -325,11 +478,12 @@ class CopyOnceServiceTest {
         val service = CopyOnceService(listOf(source, target), jdbc)
         val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS)
         val preview = service.preview(request)
-        assertEquals(1, preview.adopted)
-        assertEquals(SyncAction.ADOPT, preview.previewActions.single().action)
+        assertEquals(1, preview.alreadySynced)
+        assertEquals(0, preview.adopted)
+        assertTrue(preview.previewActions.isEmpty())
         service.execute(request.copy(expectedActions = preview.previewActions))
         assertEquals(0, target.createCount)
-        assertEquals("201", CopyOnceMarker.parseDescription(source.workouts.single().details.description)!!.single().targetId)
+        assertEquals("Original", source.workouts.single().details.description)
     }
 
     @Test
@@ -433,7 +587,9 @@ class CopyOnceServiceTest {
         assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, service.preview(request).skippedWorkouts.single().reason)
         target.workouts.clear()
         source.workouts[0] = workout(Platform.TRAINING_PEAKS, "101", "tp2i-copy-once:invalid")
-        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, service.preview(request).skippedWorkouts.single().reason)
+        val malformedMarker = service.preview(request)
+        assertEquals(1, malformedMarker.copied)
+        assertTrue(malformedMarker.skippedWorkouts.isEmpty())
     }
 
     @Test
@@ -464,7 +620,7 @@ class CopyOnceServiceTest {
     }
 
     @Test
-    fun `known destination outside either window boundary is reported in both directions`() {
+    fun `known destination date mismatches are reported in both directions`() {
         for ((sourcePlatform, targetPlatform) in listOf(
             Platform.TRAINING_PEAKS to Platform.INTERVALS,
             Platform.INTERVALS to Platform.TRAINING_PEAKS,
@@ -478,14 +634,22 @@ class CopyOnceServiceTest {
                 val result = CopyOnceService(listOf(source, target), jdbc)
                     .preview(request(sourcePlatform, targetPlatform).copy(endDate = date.plusDays(2)))
                 assertEquals(0, result.copied)
-                assertEquals(SkippedSyncReason.COPY_ONCE_TARGET_OUTSIDE_WINDOW, result.skippedWorkouts.single().reason)
-                assertEquals(outside, result.skippedWorkouts.single().outsideDate)
+                assertEquals(
+                    if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS)
+                        SkippedSyncReason.COPY_ONCE_DATES_DIFFER else SkippedSyncReason.COPY_ONCE_TARGET_OUTSIDE_WINDOW,
+                    result.skippedWorkouts.single().reason,
+                )
+                assertEquals(
+                    outside,
+                    if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS)
+                        result.skippedWorkouts.single().relatedDate else result.skippedWorkouts.single().outsideDate,
+                )
             }
         }
     }
 
     @Test
-    fun `unrecorded matches within fourteen days are reported without changing either calendar`() {
+    fun `unrecorded matches in the search window are reported without changing either calendar`() {
         for ((sourcePlatform, targetPlatform) in listOf(
             Platform.TRAINING_PEAKS to Platform.INTERVALS,
             Platform.INTERVALS to Platform.TRAINING_PEAKS,
@@ -502,8 +666,16 @@ class CopyOnceServiceTest {
                 val preview = service.preview(request)
                 assertEquals(0, preview.copied)
                 assertEquals(0, preview.adopted)
-                assertEquals(SkippedSyncReason.COPY_ONCE_TARGET_OUTSIDE_WINDOW, preview.skippedWorkouts.single().reason)
-                assertEquals(targetDate, preview.skippedWorkouts.single().outsideDate)
+                assertEquals(
+                    if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS)
+                        SkippedSyncReason.COPY_ONCE_DATES_DIFFER else SkippedSyncReason.COPY_ONCE_TARGET_OUTSIDE_WINDOW,
+                    preview.skippedWorkouts.single().reason,
+                )
+                assertEquals(
+                    targetDate,
+                    if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS)
+                        preview.skippedWorkouts.single().relatedDate else preview.skippedWorkouts.single().outsideDate,
+                )
                 service.execute(request.copy(expectedActions = preview.previewActions))
                 assertEquals(0, target.createCount)
                 assertEquals("Original", source.workouts.single().details.description)
@@ -543,7 +715,7 @@ class CopyOnceServiceTest {
     }
 
     @Test
-    fun `unrecorded copies just beyond the destination search are not discovered`() {
+    fun `unrecorded copies within the expanded destination search are detected by external ID`() {
         for (targetDate in listOf(date.minusDays(15), date.plusDays(15))) {
             val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
             val target = FakeRepository(Platform.INTERVALS, "icu")
@@ -551,12 +723,14 @@ class CopyOnceServiceTest {
             target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(date = targetDate))
             val preview = CopyOnceService(listOf(source, target), jdbc)
                 .preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
-            assertEquals(1, preview.copied)
+            assertEquals(0, preview.copied)
+            assertEquals(1, preview.alreadySynced)
+            assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, preview.skippedWorkouts.single().reason)
         }
     }
 
     @Test
-    fun `known destination beyond the expanded search is still checked by id`() {
+    fun `known destination moved within the expanded search is matched by external ID`() {
         for (targetDate in listOf(date.minusDays(15), date.plusDays(15))) {
             val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
             val target = FakeRepository(Platform.INTERVALS, "icu")
@@ -566,8 +740,9 @@ class CopyOnceServiceTest {
             val preview = CopyOnceService(listOf(source, target), jdbc)
                 .preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
             assertEquals(0, preview.copied)
-            assertEquals(SkippedSyncReason.COPY_ONCE_TARGET_OUTSIDE_WINDOW, preview.skippedWorkouts.single().reason)
-            assertEquals(targetDate, preview.skippedWorkouts.single().outsideDate)
+            assertEquals(1, preview.alreadySynced)
+            assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, preview.skippedWorkouts.single().reason)
+            assertEquals(targetDate, preview.skippedWorkouts.single().relatedDate)
         }
     }
 
@@ -579,7 +754,7 @@ class CopyOnceServiceTest {
         for (day in listOf(LocalDate.MIN, LocalDate.MAX)) {
             val invalid = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(startDate = day, endDate = day)
             val error = assertThrows(PlatformException::class.java) { service.preview(invalid) }
-            assertTrue(error.message!!.contains("Cannot search 14 days"))
+            assertTrue(error.message!!.contains("Cannot search"))
         }
     }
 
@@ -597,8 +772,9 @@ class CopyOnceServiceTest {
             copyOnceSourceAccount = "tp", copyOnceTargetAccount = "icu",
         )
         val result = service.executeScheduledCopyOnce(request)
-        assertEquals(SkippedSyncReason.COPY_ONCE_TARGET_OUTSIDE_WINDOW, result.skippedWorkouts.single().reason)
-        assertEquals(today.minusDays(14), result.skippedWorkouts.single().outsideDate)
+        assertEquals(1, result.alreadySynced)
+        assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, result.skippedWorkouts.single().reason)
+        assertEquals(today.minusDays(14), result.skippedWorkouts.single().relatedDate)
         assertEquals(0, target.createCount)
     }
 
@@ -610,20 +786,18 @@ class CopyOnceServiceTest {
         target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201"))
         val preview = CopyOnceService(listOf(source, target), jdbc).preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
         assertEquals(0, preview.copied)
-        assertEquals(SkippedSyncReason.COPY_ONCE_SOURCE_OUTSIDE_WINDOW, preview.skippedWorkouts.single().reason)
-        assertEquals(date.minusDays(1), preview.skippedWorkouts.single().outsideDate)
+        assertTrue(preview.skippedWorkouts.isEmpty())
     }
 
     @Test
-    fun `failed ID lookup remains uncertain and never creates another copy`() {
+    fun `local marker does not replace a missing external ID match`() {
         val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
         val target = FakeRepository(Platform.INTERVALS, "icu").apply { failLookup = true }
         val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker"))
         val preview = CopyOnceService(listOf(source, target), jdbc).preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
-        assertEquals(0, preview.copied)
-        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
-        assertEquals(CopyOnceDestinationCheck.LOOKUP_FAILED, preview.skippedWorkouts.single().destinationCheck)
+        assertEquals(1, preview.copied)
+        assertTrue(preview.skippedWorkouts.isEmpty())
     }
 
     @Test
@@ -852,8 +1026,9 @@ class CopyOnceServiceTest {
         target.workouts.clear()
 
         val preview = service.preview(request)
+        assertEquals(1, preview.copied)
         assertEquals(0, preview.moveNotes)
-        assertTrue(preview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
+        assertTrue(preview.skippedWorkouts.none { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
         assertEquals(0, target.noteCreateCount)
     }
 
@@ -868,7 +1043,7 @@ class CopyOnceServiceTest {
         source.workouts[0] = source.workouts.single().copy(date = date.plusDays(1))
         val result = service.preview(request)
         assertEquals(0, result.moveNotes)
-        assertEquals(SkippedSyncReason.COPY_ONCE_SOURCE_DATE_CHANGED, result.skippedWorkouts.single().reason)
+        assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, result.skippedWorkouts.single().reason)
         assertEquals(0, target.noteCreateCount)
     }
 
@@ -951,8 +1126,8 @@ class CopyOnceServiceTest {
         assertTrue(service.preview(request).skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN })
         target.workouts.clear()
         val missingBoth = service.preview(request)
-        assertTrue(missingBoth.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
-        assertTrue(missingBoth.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN })
+        assertEquals(1, missingBoth.copied)
+        assertTrue(missingBoth.skippedWorkouts.none { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
         assertEquals(0, target.noteUpdateCount)
     }
 
@@ -991,11 +1166,17 @@ class CopyOnceServiceTest {
             assertEquals("Original", source.workouts.single().details.description)
             target.workouts.clear()
             val restarted = WorkoutService(listOf(source, target), emptyList(), CopyOnceService(listOf(source, target), jdbc))
-            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, restarted.executeScheduledCopyOnce(request).skippedWorkouts.single().reason)
-            assertEquals(1, target.createCount)
+            val afterMissing = restarted.executeScheduledCopyOnce(request)
+            if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
+                assertEquals(1, afterMissing.copied)
+                assertEquals(2, target.createCount)
+            } else {
+                assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterMissing.skippedWorkouts.single().reason)
+                assertEquals(1, target.createCount)
+            }
             target.account = "other"
             assertThrows(PlatformException::class.java) { restarted.executeScheduledCopyOnce(request) }
-            assertEquals(1, target.createCount)
+            assertEquals(if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) 2 else 1, target.createCount)
             jdbc.update("DELETE FROM copy_once_records")
         }
     }
@@ -1014,7 +1195,9 @@ class CopyOnceServiceTest {
         val service = WorkoutService(listOf(source, target), emptyList(), CopyOnceService(listOf(source, target), jdbc))
         assertThrows(PlatformException::class.java) { service.executeScheduledCopyOnce(request) }
         val restarted = WorkoutService(listOf(source, target), emptyList(), CopyOnceService(listOf(source, target), jdbc))
-        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, restarted.executeScheduledCopyOnce(request).skippedWorkouts.single().reason)
+        val matched = restarted.executeScheduledCopyOnce(request)
+        assertEquals(1, matched.alreadySynced)
+        assertTrue(matched.skippedWorkouts.isEmpty())
         assertEquals(1, target.createCount)
     }
 
@@ -1142,11 +1325,17 @@ class CopyOnceServiceTest {
     private fun targetWorkout(platform: Platform, sourceId: String, id: String): Workout {
         val data = if (platform == Platform.INTERVALS) ExternalData.empty().withIntervals(id).withTrainingPeaks(sourceId)
             else ExternalData.empty().withTrainingPeaks(id).withIntervals(sourceId)
-        return Workout(WorkoutDetails(TrainingType.BIKE, "Destination", data.toSimpleString(), null, null, data), date, null)
+        return Workout(
+            WorkoutDetails(TrainingType.BIKE, "Destination", data.toSimpleString(), null, null, data),
+            date,
+            null,
+            intervalsExternalId = sourceId.takeIf { platform == Platform.INTERVALS },
+        )
     }
 
     private inner class FakeRepository(private val type: Platform, var account: String) : WorkoutRepository {
         val workouts = mutableListOf<Workout>()
+        var lastCopyOnceSearch: Pair<LocalDate, LocalDate>? = null
         var createCount = 0
         var failAfterCreate = false
         var failMarker = false
@@ -1160,10 +1349,12 @@ class CopyOnceServiceTest {
         var createdDescription: String? = null
         var afterCreate: () -> Unit = {}
         var beforeReconciliation: () -> Unit = {}
+        var beforeLocation: () -> Unit = {}
         override fun platform() = type
         override fun calendarAccountId() = account
         override fun calendarTimeZone(): ZoneId = ZoneId.of("Pacific/Honolulu")
         override fun getWorkoutLocation(id: String): LocalDate? {
+            beforeLocation()
             if (failLookup) throw PlatformException(type, "Lookup failed")
             return workouts.singleOrNull { it.details.externalData.idFor(type) == id }?.date
         }
@@ -1185,6 +1376,16 @@ class CopyOnceServiceTest {
         override fun getWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> {
             beforeReconciliation()
             return workouts.filter { workout -> workout.date?.let { it in startDate..endDate } == true }
+        }
+        override fun getCopyOnceDestinationEvents(startDate: LocalDate, endDate: LocalDate) : List<org.freekode.tp2intervals.domain.workout.CopyOnceDestinationEvent> {
+            lastCopyOnceSearch = startDate to endDate
+            return getWorkoutsForReconciliation(startDate, endDate).mapNotNull { workout ->
+                val id = workout.details.externalData.intervalsId ?: return@mapNotNull null
+                val workoutDate = workout.date ?: return@mapNotNull null
+                org.freekode.tp2intervals.domain.workout.CopyOnceDestinationEvent(
+                    id, workout.details.name, workoutDate, workout.intervalsExternalId,
+                )
+            }
         }
         override fun getOtherWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> =
             error("Copy once must not scan outside the window")

@@ -20,6 +20,13 @@ data class CopyOnceCalendarNote(
     val externalId: String?,
 )
 
+data class CopyOnceDestinationEvent(
+    val id: String,
+    val name: String,
+    val date: LocalDate,
+    val externalId: String?,
+)
+
 interface WorkoutRepository {
     fun platform(): Platform
 
@@ -102,6 +109,13 @@ interface WorkoutRepository {
     fun getWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> {
         throw UnsupportedOperationException("Calendar reconciliation is not supported for ${platform()}")
     }
+
+    fun getCopyOnceDestinationEvents(startDate: LocalDate, endDate: LocalDate): List<CopyOnceDestinationEvent> =
+        getWorkoutsForReconciliation(startDate, endDate).mapNotNull { workout ->
+            val id = workout.details.externalData.intervalsId ?: return@mapNotNull null
+            val date = workout.date ?: return@mapNotNull null
+            CopyOnceDestinationEvent(id, workout.details.name, date, workout.intervalsExternalId)
+        }
 
     fun getOtherWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> = emptyList()
 

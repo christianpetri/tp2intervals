@@ -21,7 +21,7 @@ class IntervalsApiClientMock(
 ) : IntervalsApiClient {
     private val events: List<IntervalsEventDTO> = objectMapper.readValue(
         eventsResponse,
-        object : TypeReference<List<IntervalsEventDTO>>() {}) as List<IntervalsEventDTO>;
+        object : TypeReference<List<IntervalsEventDTO>>() {}) as List<IntervalsEventDTO>
 
     override fun createWorkouts(athleteId: String, requests: List<CreateWorkoutRequestDTO>) {
         TODO("Not yet implemented")
@@ -60,6 +60,17 @@ class IntervalsApiClientMock(
         events.map {
             IntervalsEventIdentityDTO(it.id, it.name, it.description, it.start_date_local, it.category, it.type, it.moving_time, it.icu_training_load)
         }
+
+    override fun getEventsForCopyOnceDuplicateCheck(
+        athleteId: String,
+        startDate: String,
+        endDate: String,
+    ): List<IntervalsEventIdentityDTO> = events.map {
+        IntervalsEventIdentityDTO(
+            it.id, it.name, it.description, it.start_date_local, it.category, it.type,
+            it.moving_time, it.icu_training_load, it.paired_activity_id, it.external_id,
+        )
+    }
 
 
     override fun getActivities(athleteId: String, startDate: String, endDate: String): List<IntervalsActivityDTO> {
