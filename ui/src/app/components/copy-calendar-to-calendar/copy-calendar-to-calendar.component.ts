@@ -18,6 +18,7 @@ import {MatDividerModule} from "@angular/material/divider";
 import {DatePipe, NgIf} from "@angular/common";
 import {ConfigurationClient} from "infrastructure/client/configuration.client";
 import {catchError, EMPTY, filter, finalize, map, of, Subscription, switchMap, tap, throwError, timer} from "rxjs";
+import {ConfigData} from "infrastructure/config-data";
 import {WorkoutClient} from "infrastructure/client/workout.client";
 import {NotificationService} from "infrastructure/notification.service";
 import {MatTooltipModule} from "@angular/material/tooltip";
@@ -62,6 +63,10 @@ export class ScheduleConflictDialogComponent {
     return Platform.getTitle(platform) ?? platform
   }
 }
+
+const COPY_ONCE_LOOKBACK_DAYS_KEY = 'copyOnceLookbackDays';
+const COPY_ONCE_LOOKAHEAD_DAYS_KEY = 'copyOnceLookaheadDays';
+const COPY_ONCE_DEFAULT_DAYS = 90;
 
 @Component({
   selector: 'copy-calendar-to-calendar',
@@ -116,6 +121,16 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   platformsInfo: any
   scheduleRequests: any[] = []
   private schedulePoll?: Subscription
+  copyOnceSettingsForm: FormGroup<{
+    copyOnceLookbackDays: FormControl<number | null>;
+    copyOnceLookaheadDays: FormControl<number | null>;
+  }>
+  copyOnceSettingsLoading = true
+  copyOnceSettingsLoaded = false
+  copyOnceSettingsLoadError = false
+  copyOnceSettingsSaving = false
+  private copyOnceSettingsNeedInitialSave = false
+  private savedCopyOnceSettings: { lookback: string; lookahead: string } | null = null
 
   constructor(
     private formBuilder: FormBuilder,
@@ -135,6 +150,8 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     if (this.isReconciliationSupported(this.formGroup.value.direction)) {
       this.applyHorizon();
     }
+    this.copyOnceSettingsForm = this.getCopyOnceSettingsForm();
+    this.loadCopyOnceSettings();
     this.loadScheduleRequests().subscribe()
     this.schedulePoll = timer(30000, 30000).pipe(
       switchMap(() => this.loadScheduleRequests().pipe(
@@ -145,6 +162,70 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.schedulePoll?.unsubscribe()
+  }
+
+  isCopyOnceSettingsVisible(): boolean {
+    if (!this.formGroup) {
+      return false;
+    }
+
+    const direction = this.formGroup.controls['direction'].value;
+    return direction?.sourcePlatform === Platform.TRAINING_PEAKS.key
+      && direction?.targetPlatform === Platform.INTERVALS.key
+      && this.formGroup.controls['trainerRoadSyncMode'].value === 'COPY_ONCE';
+  }
+
+  hasUnsavedCopyOnceSettings(): boolean {
+    if (!this.copyOnceSettingsLoaded || !this.savedCopyOnceSettings) {
+      return false;
+    }
+
+    return this.copyOnceSettingsNeedInitialSave
+      || String(this.copyOnceSettingsForm.controls[COPY_ONCE_LOOKBACK_DAYS_KEY].value)
+        !== this.savedCopyOnceSettings.lookback
+      || String(this.copyOnceSettingsForm.controls[COPY_ONCE_LOOKAHEAD_DAYS_KEY].value)
+        !== this.savedCopyOnceSettings.lookahead;
+  }
+
+  isCopyOnceOperationBlocked(): boolean {
+    return this.isCopyOnceSettingsVisible()
+      && (
+        this.copyOnceSettingsLoading
+        || !this.copyOnceSettingsLoaded
+        || this.copyOnceSettingsLoadError
+        || this.copyOnceSettingsSaving
+        || this.copyOnceSettingsForm.invalid
+        || this.hasUnsavedCopyOnceSettings()
+      );
+  }
+
+  saveCopyOnceSettings(): void {
+    if (!this.copyOnceSettingsLoaded || this.copyOnceSettingsForm.invalid || this.copyOnceSettingsSaving) {
+      this.copyOnceSettingsForm.markAllAsTouched();
+      return;
+    }
+
+    const settings = this.copyOnceSettingsForm.getRawValue();
+    const configData = new ConfigData({
+      [COPY_ONCE_LOOKBACK_DAYS_KEY]: String(settings[COPY_ONCE_LOOKBACK_DAYS_KEY]),
+      [COPY_ONCE_LOOKAHEAD_DAYS_KEY]: String(settings[COPY_ONCE_LOOKAHEAD_DAYS_KEY]),
+    });
+
+    this.copyOnceSettingsSaving = true;
+    this.configurationClient.updateConfig(configData).pipe(
+      finalize(() => this.copyOnceSettingsSaving = false)
+    ).subscribe({
+      next: () => {
+        this.savedCopyOnceSettings = {
+          lookback: String(settings[COPY_ONCE_LOOKBACK_DAYS_KEY]),
+          lookahead: String(settings[COPY_ONCE_LOOKAHEAD_DAYS_KEY]),
+        };
+        this.copyOnceSettingsNeedInitialSave = false;
+        this.copyOnceSettingsForm.markAsPristine();
+        this.notificationService.success('Duplicate-check settings saved')
+      },
+      error: (error: HttpErrorResponse) => this.handleCopyOnceSettingsError(error),
+    });
   }
 
   submit() {
@@ -163,6 +244,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   }
 
   scheduleToday() {
+    if (this.isCopyOnceOperationBlocked()) return
     if (this.isScheduleIntervalInvalid()) return
     let startDate = null
     let endDate = null
@@ -203,7 +285,9 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
             switchMap(({preview, timezone, token}) =>
               this.dialog.open(SyncPreviewDialogComponent, {
                 data: {...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform,
-                  targetPlatform: direction.targetPlatform, scheduling: true, scheduleTimezone: timezone},
+                  targetPlatform: direction.targetPlatform, scheduling: true, scheduleTimezone: timezone,
+                  copyOnceLookbackDays: this.copyOnceSettingsForm.controls[COPY_ONCE_LOOKBACK_DAYS_KEY].value ?? 90,
+                  copyOnceLookaheadDays: this.copyOnceSettingsForm.controls[COPY_ONCE_LOOKAHEAD_DAYS_KEY].value ?? 90},
               }).afterClosed().pipe(
                 filter(confirmed => confirmed === true),
                 map(() => token),
@@ -286,6 +370,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   }
 
   private copyWorkouts(startDate, endDate) {
+    if (this.isCopyOnceOperationBlocked()) return
     let direction = this.formGroup.value.direction
     let trainingTypes = this.formGroup.value.trainingTypes
     let skipSynced = this.formGroup.value.skipSynced
@@ -298,12 +383,18 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     const allowCopyOnceSourceWrite = trainerRoadSyncMode === 'COPY_ONCE' && this.formGroup.value.allowCopyOnceSourceWrite === true
 
     this.inProgress = true
-    const execute = (expectedActions = null, expectedUnidentifiedActivityDates = null) => this.workoutClient.copyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, expectedActions, expectedUnidentifiedActivityDates, copyOnceMoveNotes, allowCopyOnceSourceWrite)
+    const execute = (expectedActions = null, expectedUnidentifiedActivityDates = null, selectedAddActions = null) => this.workoutClient.copyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, expectedActions, expectedUnidentifiedActivityDates, copyOnceMoveNotes, allowCopyOnceSourceWrite, selectedAddActions)
     const sync = trainerRoadSyncMode
       ? this.workoutClient.previewCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, copyOnceMoveNotes).pipe(
-          switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform, targetPlatform: direction.targetPlatform, allowCopyOnceSourceWrite}}).afterClosed().pipe(
-            filter(confirmed => confirmed === true),
-            switchMap(() => execute(preview.previewActions, preview.unidentifiedActivityDates ?? [])),
+          switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {
+            ...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform, targetPlatform: direction.targetPlatform,
+            allowCopyOnceSourceWrite,
+            copyOnceLookbackDays: this.copyOnceSettingsForm.controls[COPY_ONCE_LOOKBACK_DAYS_KEY].value ?? 90,
+            copyOnceLookaheadDays: this.copyOnceSettingsForm.controls[COPY_ONCE_LOOKAHEAD_DAYS_KEY].value ?? 90,
+          }}).afterClosed().pipe(
+            filter(confirmed => confirmed === true || (confirmed && Array.isArray(confirmed.selectedAddActions))),
+            switchMap(confirmed => execute(preview.previewActions, preview.unidentifiedActivityDates ?? [],
+              confirmed === true ? null : confirmed.selectedAddActions)),
           )),
         )
       : execute()
@@ -398,6 +489,87 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
       horizon: ['2', Validators.required],
       defaultStartTime: [null, Validators.pattern('^([01][0-9]|2[0-3]):[0-5][0-9]$')],
     })
+  }
+
+  private getCopyOnceSettingsForm(): FormGroup<{
+    copyOnceLookbackDays: FormControl<number | null>;
+    copyOnceLookaheadDays: FormControl<number | null>;
+  }> {
+    const dayValidators = [
+      Validators.required,
+      Validators.min(1),
+      Validators.max(365),
+      Validators.pattern(/^\d+$/),
+    ];
+
+    return new FormGroup({
+      copyOnceLookbackDays: this.formBuilder.control(COPY_ONCE_DEFAULT_DAYS, dayValidators),
+      copyOnceLookaheadDays: this.formBuilder.control(COPY_ONCE_DEFAULT_DAYS, dayValidators),
+    });
+  }
+
+  private loadCopyOnceSettings(): void {
+    this.copyOnceSettingsLoading = true;
+    this.configurationClient.getConfig().pipe(
+      finalize(() => this.copyOnceSettingsLoading = false)
+    ).subscribe({
+      next: configuration => {
+        const savedLookback = configuration.config[COPY_ONCE_LOOKBACK_DAYS_KEY];
+        const savedLookahead = configuration.config[COPY_ONCE_LOOKAHEAD_DAYS_KEY];
+        const lookback = this.toCopyOnceSettingControlValue(savedLookback);
+        const lookahead = this.toCopyOnceSettingControlValue(savedLookahead);
+
+        this.copyOnceSettingsForm.patchValue({
+          [COPY_ONCE_LOOKBACK_DAYS_KEY]: lookback,
+          [COPY_ONCE_LOOKAHEAD_DAYS_KEY]: lookahead,
+        }, {emitEvent: false});
+        this.savedCopyOnceSettings = {
+          lookback: String(lookback),
+          lookahead: String(lookahead),
+        };
+        this.copyOnceSettingsNeedInitialSave = savedLookback == null || savedLookahead == null;
+        this.copyOnceSettingsLoaded = true;
+        this.copyOnceSettingsLoadError = false;
+      },
+      error: (error: HttpErrorResponse) => {
+        this.copyOnceSettingsLoaded = false;
+        this.copyOnceSettingsLoadError = true;
+        this.notificationService.error(this.copyOnceSettingsErrorMessage(error))
+      },
+    });
+  }
+
+  private toCopyOnceSettingControlValue(value: string | boolean | null | undefined): number | null {
+    if (value == null) {
+      return COPY_ONCE_DEFAULT_DAYS;
+    }
+
+    if (typeof value !== 'string') {
+      return null;
+    }
+
+    return /^\d+$/.test(value) ? Number(value) : null;
+  }
+
+  private handleCopyOnceSettingsError(error: HttpErrorResponse): void {
+    const message = this.copyOnceSettingsErrorMessage(error);
+    const settingKeys = [COPY_ONCE_LOOKBACK_DAYS_KEY, COPY_ONCE_LOOKAHEAD_DAYS_KEY];
+    const matchingKeys = settingKeys.filter(key => message.includes(key));
+
+    if (matchingKeys.length === 0) {
+      this.notificationService.error(message);
+      return;
+    }
+
+    matchingKeys.forEach(key => {
+      const control = this.copyOnceSettingsForm.controls[key];
+      control.setErrors({...control.errors, server: true});
+      control.markAsTouched();
+    });
+  }
+
+  private copyOnceSettingsErrorMessage(error: HttpErrorResponse): string {
+    return error.error?.message ?? error.message ?? 'Could not load or save duplicate-check settings';
   }
 
   private loadScheduleRequests() {

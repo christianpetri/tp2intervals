@@ -11,9 +11,9 @@ export class WorkoutClient {
   constructor(private httpClient: HttpClient) {
   }
 
-  copyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, expectedActions = null, expectedUnidentifiedActivityDates = null, copyOnceMoveNotes = false, allowCopyOnceSourceWrite = false): Observable<any> {
+  copyCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, expectedActions = null, expectedUnidentifiedActivityDates = null, copyOnceMoveNotes = false, allowCopyOnceSourceWrite = false, selectedAddActions = null): Observable<any> {
     return this.httpClient
-      .post(`/api/workout/copy-calendar-to-calendar`, {startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, expectedActions, expectedUnidentifiedActivityDates, copyOnceMoveNotes, allowCopyOnceSourceWrite, ...platformDirection})
+      .post(`/api/workout/copy-calendar-to-calendar`, {startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, expectedActions, expectedUnidentifiedActivityDates, copyOnceMoveNotes, allowCopyOnceSourceWrite, selectedAddActions, ...platformDirection})
   }
 
   previewCalendarToCalendar(startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, platformDirection, copyOnceMoveNotes = false): Observable<any> {

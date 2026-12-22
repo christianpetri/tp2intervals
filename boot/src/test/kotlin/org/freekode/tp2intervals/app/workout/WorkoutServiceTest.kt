@@ -180,6 +180,40 @@ class WorkoutServiceTest {
     }
 
     @Test
+    fun `add missing executes only selected preview additions and rejects stale or invalid selections`() {
+        val first = workout("1")
+        val second = workout("2")
+        `when`(source.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(first, second))
+        `when`(target.getWorkoutsForReconciliation(date, date)).thenReturn(emptyList())
+        val service = service()
+        val request = request().copy(trainerRoadSyncMode = TrainerRoadSyncMode.ADD_MISSING)
+        val preview = service.previewTrainerRoadSync(request)
+        val selected = preview.previewActions.single { it.trainerRoadId == "2" }
+
+        assertThrows(PlatformException::class.java) {
+            service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, selectedAddActions = emptyList()))
+        }
+        assertThrows(PlatformException::class.java) {
+            service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, selectedAddActions = listOf(selected, selected)))
+        }
+        assertThrows(PlatformException::class.java) {
+            service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, selectedAddActions = listOf(selected.copy(trainerRoadId = "3"))))
+        }
+        assertThrows(PlatformException::class.java) {
+            service.copyWorkoutsC2C(request.copy(selectedAddActions = listOf(selected)))
+        }
+        val result = service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, selectedAddActions = listOf(selected)))
+        assertEquals(1, result.copied)
+        assertEquals(listOf(selected), result.previewActions)
+        verify(target).saveTrainerRoadWorkoutsToCalendar(listOf(second))
+
+        `when`(source.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(first))
+        assertThrows(PlatformException::class.java) {
+            service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, selectedAddActions = listOf(selected)))
+        }
+    }
+
+    @Test
     fun `mirror requires consent and skips unverified stale events`() {
         val matched = workout("1")
         val existing = target(matched, "10")

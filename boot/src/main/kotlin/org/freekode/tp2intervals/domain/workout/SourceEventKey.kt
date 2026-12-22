@@ -17,6 +17,13 @@ data class SourceEventKey private constructor(val platform: Platform, val id: St
             )
         }
 
+        fun parseTrainingPeaksExternalId(value: String?): SourceEventKey? {
+            val prefixed = parse(value)
+            if (prefixed != null) return prefixed.takeIf { it.platform == Platform.TRAINING_PEAKS }
+            if (value == null || !value.all { it in '0'..'9' } || (value.toLongOrNull() ?: 0) <= 0) return null
+            return from(Platform.TRAINING_PEAKS, ExternalData.empty().withTrainingPeaks(value))
+        }
+
         fun from(platform: Platform, data: ExternalData): SourceEventKey? {
             val id = when (platform) {
                 Platform.TRAINER_ROAD -> data.trainerRoadActivityId

@@ -1,7 +1,5 @@
 FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
 
-LABEL org.opencontainers.image.description="Test build: improved Copy once preview readability and highlighted date mismatches."
-
 RUN addgroup -S -g 10001 tp2intervals \
     && adduser -S -D -H -u 10001 -G tp2intervals tp2intervals \
     && mkdir /data \

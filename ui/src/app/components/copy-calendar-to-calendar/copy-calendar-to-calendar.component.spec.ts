@@ -15,7 +15,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
         {provide: NotificationService, useValue: {}},
         {provide: MatDialog, useValue: {}},
@@ -50,7 +50,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
         {provide: NotificationService, useValue: {}},
         {provide: MatDialog, useValue: {}},
@@ -60,7 +60,7 @@ describe('Mirror confirmation', () => {
     const component = fixture.componentInstance;
     component.directions = [{title: 'TP to Intervals', value: Platform.DIRECTION_TP_INT}];
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('do not recreate a copy if it is later missing or deleted');
+    expect(fixture.nativeElement.textContent).toContain('Missing-copy behavior depends on the sync direction');
     const initialStart = component.formGroup.value.startDate;
     const initialEnd = component.formGroup.value.endDate;
     component.formGroup.patchValue({trainerRoadSyncMode: 'COPY_ONCE'});
@@ -73,16 +73,27 @@ describe('Mirror confirmation', () => {
     expect(fixture.nativeElement.textContent).toContain('Preview today');
     expect(fixture.nativeElement.textContent).toContain('Preview today before creating the job');
     expect(fixture.nativeElement.textContent).toContain('Tracking codes and move notes are manual only');
-    expect(fixture.nativeElement.textContent).toContain('destination is searched 14 days before and after the selected source range');
-    expect(fixture.nativeElement.textContent).toContain('Unrecorded copies beyond the search');
+    expect(fixture.nativeElement.textContent).toContain('duplicate check matches the app-prefixed or older raw TrainingPeaks ID');
+    expect(fixture.nativeElement.textContent).toContain('a previously deleted copy may be created again');
+    expect(fixture.nativeElement.textContent).toContain('Copies made by older app versions may not have an external ID');
+    expect(fixture.nativeElement.textContent).toContain('90 days each by default, configurable from 1 to 365');
+    expect(fixture.nativeElement.textContent).toContain('Workouts outside this window may be copied again');
     expect(component.formGroup.value.copyOnceMoveNotes).toBeFalse();
     expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
     expect(fixture.nativeElement.textContent).toContain('Add a tracking code to original TrainingPeaks workouts');
+    expect(fixture.nativeElement.textContent).toContain('this code is not used for duplicate checks');
     expect(fixture.nativeElement.textContent).toContain("Leave unchecked to keep original workouts unchanged");
     expect(fixture.nativeElement.textContent).toContain('Back up your app data either way');
     expect(fixture.nativeElement.textContent).toContain('Add a note when a TrainingPeaks workout moves');
     expect(fixture.nativeElement.textContent).toContain('notes appear in Intervals.icu on the new TrainingPeaks date');
     expect(fixture.nativeElement.textContent).toContain('older notes may lack a check time');
+    const advanced = Array.from(fixture.nativeElement.querySelectorAll('details') as NodeListOf<HTMLDetailsElement>)
+      .find(details => details.querySelector('summary')?.textContent?.trim() === 'Advanced options')!;
+    expect(advanced.open).toBeFalse();
+    expect(advanced.querySelector('[formControlName="copyOnceMoveNotes"]')).not.toBeNull();
+    advanced.querySelector('summary')!.click();
+    fixture.detectChanges();
+    expect(advanced.open).toBeTrue();
     component.formGroup.patchValue({copyOnceMoveNotes: true, allowCopyOnceSourceWrite: true});
     component.formGroup.patchValue({direction: Platform.DIRECTION_INT_TP});
     component.directionChanged();
@@ -90,7 +101,9 @@ describe('Mirror confirmation', () => {
     expect(component.formGroup.value.copyOnceMoveNotes).toBeFalse();
     expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
     expect(fixture.nativeElement.textContent).toContain('Add a tracking code to original Intervals.icu workouts');
+    expect(fixture.nativeElement.textContent).toContain("This can help identify copies if the app's history is lost.");
     expect(fixture.nativeElement.textContent).not.toContain('Add a note when a TrainingPeaks workout moves');
+    expect(fixture.nativeElement.textContent).not.toContain('Advanced options');
     component.formGroup.patchValue({allowCopyOnceSourceWrite: true, trainerRoadSyncMode: 'ADD_MISSING'});
     component.syncModeChanged();
     expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
@@ -104,6 +117,59 @@ describe('Mirror confirmation', () => {
     fixture.destroy();
   });
 
+  it('requires valid duplicate-check settings to be saved before Copy Once', () => {
+    const configurationClient = {
+      getAllPlatformInfo: () => of({}),
+      getConfig: () => of({config: {}}),
+      updateConfig: jasmine.createSpy().and.returnValue(of({})),
+    };
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: configurationClient},
+        {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
+        {provide: NotificationService, useValue: {success: () => {}}},
+        {provide: MatDialog, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'TP to Intervals', value: Platform.DIRECTION_TP_INT}];
+    fixture.detectChanges();
+    component.formGroup.patchValue({trainerRoadSyncMode: 'COPY_ONCE'});
+    component.syncModeChanged();
+    fixture.detectChanges();
+
+    expect(component.copyOnceSettingsForm.value).toEqual({
+      copyOnceLookbackDays: 90,
+      copyOnceLookaheadDays: 90,
+    });
+    const settingsInputs = fixture.nativeElement.querySelectorAll('.copy-once-settings-fields input');
+    expect(settingsInputs.length).toBe(2);
+    expect(settingsInputs[0].getAttribute('aria-describedby')).toBe('copy-once-settings-help');
+    expect(settingsInputs[1].getAttribute('aria-describedby')).toBe('copy-once-settings-help');
+    expect(fixture.nativeElement.querySelector('#copy-once-settings-help').textContent)
+      .toContain('How far before/after the selected sync range to search Intervals.icu');
+    expect(component.isCopyOnceOperationBlocked()).toBeTrue();
+
+    component.copyOnceSettingsForm.patchValue({
+      copyOnceLookbackDays: 0,
+      copyOnceLookaheadDays: 366,
+    });
+    component.saveCopyOnceSettings();
+    expect(configurationClient.updateConfig).not.toHaveBeenCalled();
+
+    component.copyOnceSettingsForm.patchValue({
+      copyOnceLookbackDays: 30,
+      copyOnceLookaheadDays: 60,
+    });
+    component.saveCopyOnceSettings();
+    expect(configurationClient.updateConfig).toHaveBeenCalled();
+    expect(component.hasUnsavedCopyOnceSettings()).toBeFalse();
+    expect(component.isCopyOnceOperationBlocked()).toBeFalse();
+    fixture.destroy();
+  });
+
   it('preserves the selected manual range in copy once previews in both directions', () => {
     const workoutClient = {
       getScheduleRequests: () => of([]),
@@ -112,7 +178,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: {}},
         {provide: MatDialog, useValue: {open: () => ({afterClosed: () => of(false)})}},
@@ -153,7 +219,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: {success: () => {}}},
         {provide: MatDialog, useValue: dialog},
@@ -211,7 +277,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
         {provide: NotificationService, useValue: {}},
         {provide: MatDialog, useValue: {}},
@@ -276,7 +342,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: {}},
         {provide: MatDialog, useValue: {open: () => ({afterClosed: () => of(false)})}},
@@ -321,7 +387,7 @@ describe('Mirror confirmation', () => {
       TestBed.configureTestingModule({
         imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
         providers: [
-          {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+          {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
           {provide: WorkoutClient, useValue: workoutClient},
           {provide: NotificationService, useValue: {}},
           {provide: MatDialog, useValue: {open: () => ({afterClosed: () => of(false)})}},
@@ -352,7 +418,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: notification},
         {provide: MatDialog, useValue: {}},
@@ -387,7 +453,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: notification},
         {provide: MatDialog, useValue: dialog},
@@ -450,7 +516,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: {success: () => {}, error: () => {}}},
         {provide: MatDialog, useValue: {}},
@@ -488,7 +554,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
         {provide: NotificationService, useValue: {}},
         {provide: MatDialog, useValue: {}},
@@ -557,7 +623,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([
           {id: 1, requestJson: JSON.stringify({...request, defaultStartTime: '12:01'})},
           {id: 2, requestJson: JSON.stringify({...request, defaultStartTime: '00:00', intervalMinutes: 60})},
@@ -598,7 +664,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([{
           id: 1, requestJson: JSON.stringify(request),
           lastResultJson: JSON.stringify({failed: true, failureReason: 'COPY_ONCE_ACCOUNT_CHANGED'}),
@@ -620,7 +686,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of(reasons.map((failureReason, id) => ({
           id, requestJson: JSON.stringify(request), lastResultJson: JSON.stringify({
             failed: true, failureReason, failurePlatform: 'INTERVALS', providerHttpStatus: 403,
@@ -647,7 +713,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([{
           id: 1, requestJson: JSON.stringify(request),
           lastResultJson: JSON.stringify({failed: false, pendingCopyOnceOperations: 2}),
@@ -668,7 +734,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
         {provide: NotificationService, useValue: {}},
         {provide: MatDialog, useValue: {}},
@@ -709,7 +775,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: {success: () => {}}},
         {provide: MatDialog, useValue: {open: () => ({afterClosed: () => of(true)})}},
@@ -743,7 +809,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: {success: () => {}}},
         {provide: MatDialog, useValue: dialog},
@@ -765,6 +831,36 @@ describe('Mirror confirmation', () => {
     fixture.destroy();
   });
 
+  it('sends the full preview and only the selected Add Missing actions', () => {
+    const actions = [
+      {action: 'ADD', date: '2026-11-25', name: 'First', sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: null},
+      {action: 'ADD', date: '2026-11-25', name: 'Second', sourcePlatform: 'TRAINING_PEAKS', sourceId: '456', intervalsId: null},
+    ];
+    const preview = {copied: 2, updated: 0, removed: 0, alreadySynced: 0, skipped: 0, filteredOut: 0,
+      startDate: '2026-11-25', endDate: '2026-11-25', previewActions: actions};
+    const workoutClient = {
+      getScheduleRequests: () => of([]),
+      previewCalendarToCalendar: jasmine.createSpy().and.returnValue(of(preview)),
+      copyCalendarToCalendar: jasmine.createSpy().and.returnValue(of(preview)),
+    };
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
+        {provide: WorkoutClient, useValue: workoutClient},
+        {provide: NotificationService, useValue: {success: () => {}}},
+        {provide: MatDialog, useValue: {open: () => ({afterClosed: () => of({selectedAddActions: [actions[1]]})})}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    fixture.componentInstance.directions = [{title: 'TrainingPeaks to Intervals', value: Platform.DIRECTION_TP_INT}];
+    fixture.detectChanges();
+    fixture.componentInstance.today();
+    expect(workoutClient.copyCalendarToCalendar.calls.mostRecent().args[8]).toEqual(actions);
+    expect(workoutClient.copyCalendarToCalendar.calls.mostRecent().args[12]).toEqual([actions[1]]);
+    fixture.destroy();
+  });
+
   it('executes with a read-only source when the marker option is unchecked', () => {
     const preview = {copied: 1, updated: 0, removed: 0, alreadySynced: 0, skipped: 0, filteredOut: 0,
       startDate: '2026-11-25', endDate: '2026-12-23', previewActions: []};
@@ -777,7 +873,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: workoutClient},
         {provide: NotificationService, useValue: {success: () => {}}},
         {provide: MatDialog, useValue: dialog},
@@ -808,7 +904,7 @@ describe('Mirror confirmation', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
       providers: [
-        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({})}},
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
         {provide: WorkoutClient, useValue: {
           getScheduleRequests: () => of([]),
           previewCalendarToCalendar: () => of(response),

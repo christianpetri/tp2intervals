@@ -19,6 +19,7 @@ describe('TrainerRoadComponent', () => {
         {provide: ConfigurationClient, useValue: {
           platformInfo: () => of({isValid: true}),
           getAllPlatformInfo: () => of({}),
+          getConfig: () => of({config: {copyOnceLookbackDays: '90', copyOnceLookaheadDays: '90'}}),
         }},
         {provide: LibraryClient, useValue: libraryClient},
         {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},

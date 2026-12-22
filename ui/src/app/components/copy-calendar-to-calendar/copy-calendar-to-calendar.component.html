@@ -61,27 +61,30 @@
       <div class="sync-mode-option" [class.sync-mode-selected]="formGroup.value.trainerRoadSyncMode === 'ADD_MISSING'">
         <mat-radio-button value="ADD_MISSING" aria-label="Add missing workouts (default)" aria-describedby="add-missing-description">
           <span class="sync-mode-title">Add missing workouts (default)</span>
-          <span id="add-missing-description" class="sync-mode-description">Add missing selected workouts. Existing matches are left alone, even if their content changed; nothing is removed.</span>
+          <span id="add-missing-description" class="sync-mode-description">Add missing workouts, including accidentally deleted copies. Choose which additions to sync in the preview. Existing matches are left alone; nothing is removed.</span>
         </mat-radio-button>
       </div>
       <div *ngIf="isIntervalsTrainingPeaksPair(direction.value)" class="sync-mode-option" [class.sync-mode-selected]="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE'">
         <mat-radio-button value="COPY_ONCE" aria-describedby="copy-once-description">
           <span class="sync-mode-title">Copy once</span>
-          <span id="copy-once-description" class="sync-mode-description">Copy new workouts once. Keep destination edits, and do not recreate a copy if it is later missing or deleted.</span>
+          <span id="copy-once-description" class="sync-mode-description">Copy workouts without updating existing copies; keep destination edits. Missing-copy behavior depends on the sync direction.</span>
         </mat-radio-button>
-        <p *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE'" class="sync-hint">Preview before a manual sync or creating a recurring job. The destination is searched 14 days before and after the selected source range. Copies found outside the source range are reported but not changed; known links can also be checked by ID beyond that search. Missing copies and uncertain writes are skipped for review. Unrecorded copies beyond the search or in disabled calendars may be duplicated. Other sync modes can still change workouts.</p>
+        <p *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && isCopyOnceSettingsVisible()" class="sync-hint">Preview before a manual sync or creating a recurring job. For TrainingPeaks → Intervals.icu, the duplicate check matches the app-prefixed or older raw TrainingPeaks ID in the event external ID. It searches the selected range plus your configured lookback/lookahead (90 days each by default, configurable from 1 to 365). If no match is found, even a previously deleted copy may be created again. Date mismatches are shown for manual review; the existing event is not moved. Events outside the search window may be copied again.</p>
+        <p *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && isCopyOnceSettingsVisible()" class="sync-warning">Copies made by older app versions may not have an external ID and can be copied again. Review the preview before syncing or scheduling.</p>
+        <p *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && !isCopyOnceSettingsVisible()" class="sync-hint">Preview before a manual sync or creating a recurring job. The destination is searched 14 days before and after the selected source range. Copies found outside the source range are reported but not changed; known links can also be checked by ID beyond that search. Missing copies and uncertain writes are skipped for review. Unrecorded copies beyond the search may be duplicated. Other sync modes can still change workouts.</p>
         <div *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE'">
           <mat-checkbox formControlName="allowCopyOnceSourceWrite" aria-describedby="tracking-code-hint">Add a tracking code to original {{sourcePlatformTitle(direction.value)}} workouts</mat-checkbox>
-          <p id="tracking-code-hint" class="sync-hint">Adds a visible line to the original workout's description. This can help prevent duplicates if the app's history is lost. Leave unchecked to keep original workouts unchanged. Back up your app data either way.</p>
+          <p id="tracking-code-hint" class="sync-hint">Adds a visible line to the original workout's description. {{isCopyOnceSettingsVisible() ? 'For TrainingPeaks → Intervals.icu, this code is not used for duplicate checks.' : "This can help identify copies if the app's history is lost."}} Leave unchecked to keep original workouts unchanged. Back up your app data either way.</p>
           <details class="sync-help">
             <summary>More about tracking codes</summary>
             <p class="sync-hint">Codes are added when a workout is copied or an existing copy is linked, not to workouts already recorded by Copy once. Coaches and others with access to the original workout may see the code. Codes do not guarantee recovery if app data is lost.</p>
           </details>
         </div>
-        <div *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && direction.value.sourcePlatform === Platform.TRAINING_PEAKS.key && direction.value.targetPlatform === Platform.INTERVALS.key">
-          <mat-checkbox formControlName="copyOnceMoveNotes">Add a note when a TrainingPeaks workout moves</mat-checkbox>
-          <p class="sync-hint">After confirmation, notes appear in Intervals.icu on the new TrainingPeaks date when the copy is on another date. If the dates match again, an existing note is updated to say so. Notes show where the copy was found and when checked; older notes may lack a check time. Notes can become stale and update only on confirmed syncs. Missing or inaccessible copies get no new note; existing links need a confirmed source date first. The copy stays unchanged.</p>
-        </div>
+        <details *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && direction.value.sourcePlatform === Platform.TRAINING_PEAKS.key && direction.value.targetPlatform === Platform.INTERVALS.key" class="sync-help">
+          <summary>Advanced options</summary>
+          <mat-checkbox formControlName="copyOnceMoveNotes" aria-describedby="copy-once-move-notes-hint">Add a note when a TrainingPeaks workout moves</mat-checkbox>
+          <p id="copy-once-move-notes-hint" class="sync-hint">After confirmation, notes appear in Intervals.icu on the new TrainingPeaks date when the copy is on another date. If the dates match again, an existing note is updated to say so. Notes show where the copy was found and when checked; older notes may lack a check time. Notes can become stale and update only on confirmed syncs. Missing or inaccessible copies get no new note; existing links need a confirmed source date first. The copy stays unchanged.</p>
+        </details>
       </div>
       <div class="sync-mode-option" [class.sync-mode-selected]="formGroup.value.trainerRoadSyncMode === 'MIRROR'">
         <mat-radio-button value="MIRROR" [attr.aria-label]="isTrainerRoadSource(direction.value) ? 'Mirror current TR simulation' : 'Mirror selected source calendar'" aria-describedby="mirror-description">
@@ -93,6 +96,7 @@
           <p *ngIf="isTrainerRoadSource(direction.value) && direction.value.targetPlatform === Platform.TRAINING_PEAKS.key" class="sync-hint">Mirror compares the name, type, planned duration, load, description and workout steps. It also compares the TrainerRoad start time, or the default if no TrainerRoad time is set. If neither is set, Mirror keeps the existing TrainingPeaks planned time when updating a match. Mirror skips workouts marked completed, with actual data, or with missing or invalid required data, including the planned time field. It rechecks before an update or removal, but a concurrent completion may still race with a write.</p>
           <p *ngIf="!isTrainerRoadSource(direction.value)" class="sync-hint">Mirror skips duplicate IDs and ambiguous markers. It also protects TrainingPeaks workouts with recognized completion or actual data and Intervals.icu events reporting a paired activity. Not all completed workouts can be identified. Before changing or removing a TrainingPeaks workout, the app checks it again, but completion can still race with a write.</p>
           <p *ngIf="direction.value.sourcePlatform === Platform.TRAINING_PEAKS.key" class="sync-warning">Future TrainingPeaks calendar coverage has not been verified. Unverified stale Intervals.icu events are skipped for review.</p>
+          <p *ngIf="direction.value.sourcePlatform === Platform.TRAINING_PEAKS.key && direction.value.targetPlatform === Platform.INTERVALS.key" class="sync-hint">Mirror skips an event with a raw numeric external ID unless its description also clearly identifies the same TrainingPeaks workout. Review unverified matches before making changes.</p>
           <p class="sync-warning">When syncing past dates, review the preview carefully. Not all completed or paired workouts can be identified, and Mirror may change or remove eligible workouts.</p>
           <p class="sync-hint">Duplicate or ambiguous matches are skipped. {{direction.value.targetPlatform === Platform.INTERVALS.key ? 'Events with unverified source deletions are skipped.' : 'Events missing from the selected range may be removed.'}}</p>
           <p id="mirror-risk-details" class="sync-hint">Mirror may overwrite {{targetPlatformTitle(direction.value)}} workouts with a clear {{sourcePlatformTitle(direction.value)}} ID, including manual edits and workouts not created by this app. {{direction.value.targetPlatform === Platform.INTERVALS.key ? 'Unverified stale events are not removed.' : 'Stale workouts may be removed on empty days or for unselected types.'}}</p>
@@ -173,6 +177,85 @@
       <mat-hint *ngIf="direction.value.targetPlatform !== Platform.INTERVALS.key && !isReconciliationSupported(direction.value)">Not used when syncing to TrainingPeaks</mat-hint>
     </mat-form-field>
   </div>
+  <div *ngIf="isCopyOnceSettingsVisible()" class="copy-once-settings">
+    <h3>Duplicate check</h3>
+    <div class="copy-once-settings-fields">
+      <mat-form-field class="form-field">
+        <mat-label>Lookback days (duplicate check)</mat-label>
+        <input
+          matInput
+          type="number"
+          min="1"
+          max="365"
+          step="1"
+          [formControl]="copyOnceSettingsForm.controls['copyOnceLookbackDays']"
+          aria-describedby="copy-once-settings-help"
+        >
+        <mat-error *ngIf="copyOnceSettingsForm.controls['copyOnceLookbackDays'].hasError('required')">
+          Enter a whole number from 1 to 365.
+        </mat-error>
+        <mat-error *ngIf="copyOnceSettingsForm.controls['copyOnceLookbackDays'].hasError('pattern')">
+          Enter a whole number from 1 to 365.
+        </mat-error>
+        <mat-error *ngIf="!copyOnceSettingsForm.controls['copyOnceLookbackDays'].hasError('required') && !copyOnceSettingsForm.controls['copyOnceLookbackDays'].hasError('pattern') && (copyOnceSettingsForm.controls['copyOnceLookbackDays'].hasError('min') || copyOnceSettingsForm.controls['copyOnceLookbackDays'].hasError('max'))">
+          Value must be between 1 and 365.
+        </mat-error>
+        <mat-error *ngIf="copyOnceSettingsForm.controls['copyOnceLookbackDays'].hasError('server')">
+          The server rejected this value. Enter a whole number from 1 to 365.
+        </mat-error>
+      </mat-form-field>
+
+      <mat-form-field class="form-field">
+        <mat-label>Lookahead days (duplicate check)</mat-label>
+        <input
+          matInput
+          type="number"
+          min="1"
+          max="365"
+          step="1"
+          [formControl]="copyOnceSettingsForm.controls['copyOnceLookaheadDays']"
+          aria-describedby="copy-once-settings-help"
+        >
+        <mat-error *ngIf="copyOnceSettingsForm.controls['copyOnceLookaheadDays'].hasError('required')">
+          Enter a whole number from 1 to 365.
+        </mat-error>
+        <mat-error *ngIf="copyOnceSettingsForm.controls['copyOnceLookaheadDays'].hasError('pattern')">
+          Enter a whole number from 1 to 365.
+        </mat-error>
+        <mat-error *ngIf="!copyOnceSettingsForm.controls['copyOnceLookaheadDays'].hasError('required') && !copyOnceSettingsForm.controls['copyOnceLookaheadDays'].hasError('pattern') && (copyOnceSettingsForm.controls['copyOnceLookaheadDays'].hasError('min') || copyOnceSettingsForm.controls['copyOnceLookaheadDays'].hasError('max'))">
+          Value must be between 1 and 365.
+        </mat-error>
+        <mat-error *ngIf="copyOnceSettingsForm.controls['copyOnceLookaheadDays'].hasError('server')">
+          The server rejected this value. Enter a whole number from 1 to 365.
+        </mat-error>
+      </mat-form-field>
+    </div>
+
+    <p id="copy-once-settings-help" class="copy-once-settings-help">
+      How far before/after the selected sync range to search Intervals.icu for an existing copy by external ID.
+      Default 90 days each way. Wider catches older or further-moved workouts; narrower is faster.
+      Workouts outside this window may be copied again.
+    </p>
+    <p *ngIf="hasUnsavedCopyOnceSettings()" class="copy-once-settings-unsaved">
+      Unsaved changes. Save these settings before copying or scheduling.
+    </p>
+    <p *ngIf="copyOnceSettingsLoadError" class="copy-once-settings-error" role="alert">
+      Duplicate-check settings could not be loaded. Refresh the application and try again.
+    </p>
+    <p class="copy-once-settings-scheduled-note">
+      These values are used only for TrainingPeaks → Intervals.icu Copy Once duplicate checks, including scheduled runs.
+    </p>
+    <button
+      mat-raised-button
+      color="primary"
+      type="button"
+      [disabled]="copyOnceSettingsLoading || !copyOnceSettingsLoaded || copyOnceSettingsSaving || copyOnceSettingsForm.invalid || !hasUnsavedCopyOnceSettings()"
+      (click)="saveCopyOnceSettings()"
+    >
+      {{ copyOnceSettingsSaving ? 'Saving settings…' : 'Save duplicate-check settings' }}
+    </button>
+    <mat-progress-bar *ngIf="copyOnceSettingsLoading || copyOnceSettingsSaving" mode="query"></mat-progress-bar>
+  </div>
 
   <div class="action-button-section">
     <p>One-time sync</p>
@@ -185,7 +268,7 @@
         id="btn-confirm"
         color="primary"
         type="button"
-        [disabled]="formGroup.invalid || inProgress || isMirrorBlocked()"
+        [disabled]="formGroup.invalid || inProgress || isMirrorBlocked() || isCopyOnceOperationBlocked()"
         (click)="submit()"
       >
         {{isReconciliationSupported(direction.value) ? 'Preview selected range' : 'Sync selected range'}}
@@ -194,7 +277,7 @@
         mat-stroked-button
         color="primary"
         type="button"
-        [disabled]="formGroup.invalid || inProgress || isMirrorBlocked()"
+        [disabled]="formGroup.invalid || inProgress || isMirrorBlocked() || isCopyOnceOperationBlocked()"
         (click)="today()"
       >
         {{isReconciliationSupported(direction.value) ? 'Preview today' : 'Sync today'}}
@@ -203,7 +286,7 @@
         mat-stroked-button
         color="primary"
         type="button"
-        [disabled]="formGroup.invalid || inProgress || isMirrorBlocked()"
+        [disabled]="formGroup.invalid || inProgress || isMirrorBlocked() || isCopyOnceOperationBlocked()"
         (click)="tomorrow()"
       >
         {{isReconciliationSupported(direction.value) ? 'Preview tomorrow' : 'Sync tomorrow'}}
@@ -217,10 +300,15 @@
       Each run syncs the current day without a preview, using the selected direction, workout types, behaviour and removal permission. The one-time sync range does not apply.
       Jobs continue until deleted, including across restarts. The first run occurs on the next scheduler check; later runs may be delayed by other jobs.
     </p>
-    <p class="sync-hint" *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE'">
+    <p class="sync-hint" *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && isCopyOnceSettingsVisible()">
+      Preview today before creating the job. Each later run checks the current day in the Intervals.icu athlete's timezone. A missing copy may be created again; uncertain writes are skipped for review.
+      The one-time sync range does not apply. Tracking codes and move notes are manual only. Jobs continue until deleted, including across restarts.
+      The external-ID lookup uses the configured lookback/lookahead (90 days each by default, configurable from 1 to 365); workouts outside this window may be copied again.
+    </p>
+    <p class="sync-hint" *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && !isCopyOnceSettingsVisible()">
       Preview today before creating the job. Each later run checks the current day in the Intervals.icu athlete's timezone and skips missing or uncertain copies.
       The one-time sync range does not apply. Tracking codes and move notes are manual only. Jobs continue until deleted, including across restarts.
-      The destination is searched 14 days before and after today. Unrecorded copies beyond that search or in disabled calendars may be duplicated; back up your app data.
+      The destination is searched 14 days before and after today. Unrecorded copies beyond that search may be duplicated.
     </p>
     <mat-form-field class="form-field">
       <mat-label>Scheduled sync frequency</mat-label>
@@ -250,7 +338,7 @@
       color="primary"
       type="button"
       [matTooltip]="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' ? 'Preview today before creating the recurring job.' : 'Runs for the current day without a preview. Jobs persist until deleted.'"
-      [disabled]="formGroup.invalid || inProgress || isMirrorBlocked() || isScheduleIntervalInvalid()"
+      [disabled]="formGroup.invalid || inProgress || isMirrorBlocked() || isScheduleIntervalInvalid() || isCopyOnceOperationBlocked()"
       (click)="scheduleToday()"
     >
       {{formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' ? 'Preview recurring job' : 'Create recurring job'}}

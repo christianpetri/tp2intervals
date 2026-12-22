@@ -92,6 +92,13 @@ interface IntervalsApiClient {
         @PathVariable endDate: String,
     ): List<IntervalsEventIdentityDTO>
 
+    @GetMapping("/api/v1/athlete/{athleteId}/events?oldest={startDate}&newest={endDate}&category=WORKOUT")
+    fun getEventsForCopyOnceDuplicateCheck(
+        @PathVariable athleteId: String,
+        @PathVariable startDate: String,
+        @PathVariable endDate: String,
+    ): List<IntervalsEventIdentityDTO>
+
     @GetMapping("/api/v1/athlete/{athleteId}/activities?oldest={startDate}&newest={endDate}")
     fun getActivities(
         @PathVariable("athleteId") athleteId: String,

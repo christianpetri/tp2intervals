@@ -24,7 +24,7 @@ owns it, and other apps or people may also change either calendar.
 | Behaviour | Existing match | Missing copy | Moved workout |
 | --- | --- | --- | --- |
 | **Add missing** (default) | Left unchanged, even if its content differs. | May be created again when no match is found. | A clear match can be left alone even on another date, subject to the search and matching limits below. |
-| **Copy once** (TrainingPeaks ↔ Intervals.icu) | A confirmed copy is left unchanged. | A recorded missing copy is skipped for review, not recreated. | The copy is not moved. A manual TrainingPeaks → Intervals.icu sync can optionally add a note. |
+| **Copy once** (TrainingPeaks ↔ Intervals.icu) | A confirmed copy is left unchanged. | TrainingPeaks → Intervals.icu may recreate a missing copy when no matching external ID is found. In the reverse direction, a recorded missing copy is skipped for review. | The copy is not moved. A manual TrainingPeaks → Intervals.icu sync can optionally add a note. |
 | **Mirror** | An eligible changed match can be updated, overwriting manual edits. | A missing workout can be added; eligible stale workouts may be removed, depending on the destination. | A clear stable-ID match can be moved; ambiguous matches are skipped. |
 
 These are not guarantees against duplicates or lost edits. Availability and
@@ -53,6 +53,9 @@ Add missing copies selected workouts without a recognized destination match.
 It leaves existing matches unchanged and removes nothing. It can recreate a
 deleted copy, but it can also create another copy if an existing event is not
 found; it does not verify that a missing event was deleted.
+In a manual preview, additions are selected by default; deselect unwanted workouts
+or use Select none and choose specific workouts. This selection applies only to
+that manual sync; scheduled jobs continue to add all unmatched workouts.
 
 For TrainingPeaks → Intervals.icu, new events carry the TrainingPeaks workout
 ID in `external_id`. The app requests events both inside the selected range
@@ -62,6 +65,11 @@ direct external-ID lookup; provider result coverage and completeness across
 the broad request are not verified. Missing identifiers, inaccessible events,
 or incomplete results can still prevent a match. Ambiguous matches are skipped
 for review.
+New Add missing events use `tp2i:v1:tp:<workout-id>`, the same ID format as
+Copy once and Mirror. Older raw TrainingPeaks IDs are also recognized. Multiple
+matches are skipped for review; existing IDs are not automatically rewritten.
+Mirror will not update a raw numeric ID unless the event description also has a
+clear matching TrainingPeaks ID. A raw ID could belong to another integration.
 
 ## Recurring jobs
 
@@ -87,29 +95,27 @@ Source workouts are read-only by default. An optional checkbox allows adding a l
 source description when creating a copy or recording an existing match; it is initially unchecked,
 is cleared when changing direction or leaving Copy once, and does not add markers to previously recorded links.
 When enabled for a manual sync, the preview identifies each original workout where a tracking code will be attempted.
-Copy once always records the destination ID in the local database and leaves
-confirmed destination workouts alone. If a recorded destination is missing or moved, it is not recreated.
-For TrainingPeaks → Intervals.icu, a newly created copy also stores the TrainingPeaks workout ID
-as `tp2i:v1:tp:<id>` in its Intervals.icu `external_id`. The app lists destination events in the
-search window and compares their IDs; it does not look up all events directly by external ID.
-A clear match may help identify an existing copy after database loss, even without a source marker.
-This cannot reliably recover deleted-copy history, uncertain write outcomes, or every out-of-window copy, so the local
-database is not just a cache and should be backed up.
-Clearly identified existing matches can be recorded without changing the destination. Workouts deleted
-before copy-once history was established cannot be recognized as previously copied.
+Copy once may record destination IDs in the local database for preview, notes, audit, or recovery. For
+TrainingPeaks → Intervals.icu, however, that local history never decides whether a workout was copied:
+only an Intervals.icu event whose `external_id` equals `tp2i:v1:tp:<workout-id>` or the older raw
+TrainingPeaks workout ID qualifies. New copies store the prefixed ID. Descriptions alone are not
+treated as equivalent identities. Multiple matches, including one of each format, are skipped for review.
+Copies made by older app versions may contain only a description marker and no `external_id`;
+Copy once does not recognize those copies and may create duplicates. Review the preview before syncing
+or scheduling. No automatic migration is provided.
 For a one-time sync, select the source date range using the normal range controls. The destination
-search extends 14 days before and after that range to detect moved copies. A matching destination outside the source range is reported, not
-adopted or changed. Known linked IDs may also be looked up beyond the search range. No workouts
-outside the source range are changed. A missing or inaccessible event does not prove deletion.
-If a recorded link is uncertain, the preview can also show other possible destination matches found
-in the search range; these are not confirmed links and require manual review.
-The same possible-match warning is shown when a confirmed recorded destination is missing or inaccessible.
-Unrecorded copies beyond the destination search range or in disabled calendars may not be discovered
-and may be duplicated.
+search extends the configured lookback before the selected start and lookahead after the selected end.
+Both values default to 90 days and can be set independently from 1 to 365 in the Copy once options.
+The list endpoint does not filter by `external_id`; the app lists WORKOUT events in that range and
+compares IDs client-side. A match is skipped regardless of date or local history. If its date differs
+from the TrainingPeaks workout, the preview shows the mismatch for manual review and does not move or
+update the Intervals.icu event. If there is no matching external ID inside the search window, the
+workout is copied unless an unresolved pending write requires review. Copies outside the search window may therefore be duplicated.
+This window is independent of the selected source range. No workouts outside the source range are copied.
 
 ### Move notes
 
-For TrainingPeaks → Intervals.icu, the optional move-note checkbox can add a calendar
+For TrainingPeaks → Intervals.icu, the optional move-note checkbox under **Advanced options** is off by default and can add a calendar
 note on the new source date after preview confirmation. The existing workout is not
 moved or recreated. A newly written note records the copy's date and when it was
 checked in UTC; it is a snapshot and may become stale. Notes are not refreshed just
@@ -136,9 +142,12 @@ permissions and behavior. A test write was rejected with HTTP 403; the cause is 
 Copy once stores pending operations in the local database before writing. An uncertain create or source
 note update is skipped on future previews and requires manual review; do not blindly retry it. Account
 IDs are included in the records. There is currently no built-in manual repair action for unresolved records.
+When a move note is pending, it remains visible for review even if the matching destination changes.
+If no destination match is found, the pending note also blocks a new copy until it is reviewed.
 Back up the database: losing it or restoring an older backup can cause
-another copy. If enabled, a confirmed source marker can help identify a copy after database loss, but
-cannot recover every uncertain write. The source marker write is not atomic with the destination creation
+another copy. For Intervals.icu → TrainingPeaks, a confirmed source marker can help identify a copy
+after database loss, but cannot recover every uncertain write. For TrainingPeaks → Intervals.icu,
+the source marker is not used for duplicate checks. The source marker write is not atomic with the destination creation
 or with other edits. Separate app
 instances using different databases and external integrations are not coordinated. Other sync modes,
 including scheduled jobs, can still alter workouts or recreate missing ones.
@@ -146,11 +155,15 @@ including scheduled jobs, can still alter workouts or recreate missing ones.
 ### Scheduled copy once
 
 To schedule Copy once, preview and confirm today's job first. Each run uses the current day in the
-Intervals.icu athlete's timezone, rechecks the calendars and skips missing or uncertain copies.
+Intervals.icu athlete's timezone and rechecks the calendars. Uncertain writes are skipped for review.
+TrainingPeaks → Intervals.icu may recreate a missing copy if no matching external ID is found;
+in the reverse direction, recorded missing copies are skipped.
 Future runs may copy new workouts automatically. The job is bound to the approved calendar accounts;
 if either account changes, delete and recreate the job after a new preview. The selected manual date
-range does not apply. Each run searches destination workouts 14 days before and after today without
-changing workouts outside today. Tracking codes on source workouts and move notes are manual only.
+range does not apply. For TrainingPeaks → Intervals.icu, each run searches using the configured
+lookback/lookahead around today (90 days each by default, configurable from 1 to 365); outside this
+window a workout may be copied again. Other directions retain their existing 14-day search. Tracking
+codes on source workouts and move notes are manual only.
 Before each copy or adoption, the source date is checked again; a changed or inaccessible source stops
 the run. Provider checks and writes are not atomic, and earlier actions may already have succeeded.
 Recurring Copy once failures show whether the source changed, a copy is pending, or another error occurred;

@@ -11,6 +11,7 @@ enum class SkippedSyncReason {
     CONFLICTING_TRAINERROAD_ID,
     CONFLICTING_TRAINERROAD_OCCURRENCE_ID,
     PROTECTED_EVENT,
+    UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID,
     UNIDENTIFIED_ACTIVITY,
     UNVERIFIED_SOURCE_DELETION,
     COPY_ONCE_UNCERTAIN,
@@ -21,6 +22,7 @@ enum class SkippedSyncReason {
     COPY_ONCE_NOTE_OUTSIDE_WINDOW,
     COPY_ONCE_SOURCE_DATE_CHANGED,
     COPY_ONCE_DATES_DIFFER,
+    COPY_ONCE_INVALID_SOURCE_ID,
 }
 
 enum class CopyOnceDestinationCheck {
@@ -54,6 +56,8 @@ data class MatchedSyncWorkout(
     val trainerRoadId: String?,
     val sourcePlatform: Platform? = null,
     val sourceId: String? = null,
+    val intervalsId: String? = null,
+    val targetDate: LocalDate? = null,
 )
 
 data class CopyWorkoutsResponse(

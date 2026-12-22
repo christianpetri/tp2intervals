@@ -21,6 +21,8 @@ before others can pull it. Images do not expire automatically.
 
 The test image uses a pinned Java 21 JRE. The JAR is built separately in CI;
 provider connections should be verified before relying on a new runtime image.
+The production Dockerfile uses a different base image, so passing this smoke
+test does not validate the production Dockerfile.
 
 The test image runs as UID/GID 10001 and stores its database and log under
 `/data`. Mount a dedicated named volume at `/data`, bind the port to localhost,
@@ -58,6 +60,12 @@ options require backups; neither mount is a backup by itself.
 The database contains account configuration and sync history. The app has no
 built-in access control; do not expose its port publicly. Stop the app before
 backing up the volume. Deleting the volume deletes the database.
+
+The production Dockerfile also runs as UID/GID 10001 and stores its database
+and log under `/data`. When testing an image built from that Dockerfile, use a
+dedicated named volume at `/data`, rather than the legacy release's single-file
+mount. Migrating an existing database requires a verified backup and an explicit
+copy while the application is stopped; switching mounts does not migrate it.
 
 ## Restore the build safely
 

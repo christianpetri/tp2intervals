@@ -11,6 +11,7 @@ import org.freekode.tp2intervals.domain.workout.WorkoutRepository
 import org.freekode.tp2intervals.domain.workout.SourceEventKey
 import org.freekode.tp2intervals.domain.workout.CopyOnceMarker
 import org.freekode.tp2intervals.domain.workout.CopyOnceCalendarNote
+import org.freekode.tp2intervals.domain.workout.CopyOnceDestinationEvent
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.infrastructure.CatchFeignException
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.IntervalsApiClient
@@ -85,6 +86,11 @@ class IntervalsWorkoutRepository(
     override fun createCopyOnceWorkout(sourcePlatform: Platform, workout: Workout): String {
         val key = SourceEventKey.from(sourcePlatform, workout.details.externalData)
             ?: throw PlatformException(sourcePlatform, "Cannot copy a workout without a valid source ID")
+        if (sourcePlatform == Platform.TRAINING_PEAKS) {
+            workout.details.externalData.trainingPeaksId
+                ?.takeIf { (it.toLongOrNull() ?: 0) > 0 }
+                ?: throw PlatformException(sourcePlatform, "Cannot copy a workout without a valid TrainingPeaks ID")
+        }
         val response = intervalsApiClient.createEvent(
             calendarAccountId(), ToIntervalsWorkoutConverter().createEventRequestDTO(workout, key.toString()),
         )
@@ -185,15 +191,20 @@ class IntervalsWorkoutRepository(
         return hasExplicitSyncId(workout, Platform.TRAINER_ROAD)
     }
 
-    override fun hasExplicitSyncId(workout: Workout, sourcePlatform: Platform): Boolean =
-        !workout.protectedFromTrainerRoadSync &&
-            (SourceEventKey.parse(workout.intervalsExternalId)?.platform == sourcePlatform ||
-            if (sourcePlatform == Platform.TRAINER_ROAD) {
-                workout.details.externalData.hasClearTrainerRoadId(workout.details.description)
-            } else {
-                workout.details.externalData.hasClearId(sourcePlatform, workout.details.description)
-            }) &&
-            !ExternalData.hasAmbiguousMetadata(workout.details.description)
+    override fun hasExplicitSyncId(workout: Workout, sourcePlatform: Platform): Boolean {
+        if (workout.protectedFromTrainerRoadSync || ExternalData.hasAmbiguousMetadata(workout.details.description)) return false
+        val data = workout.details.externalData
+        val key = SourceEventKey.parse(workout.intervalsExternalId)
+        if (sourcePlatform == Platform.TRAINING_PEAKS && key == null) {
+            val rawKey = SourceEventKey.parseTrainingPeaksExternalId(workout.intervalsExternalId)
+            if (rawKey != null) {
+                return data.trainingPeaksId == rawKey.id && data.hasClearId(sourcePlatform, workout.details.description)
+            }
+        }
+        return key?.platform == sourcePlatform ||
+            if (sourcePlatform == Platform.TRAINER_ROAD) data.hasClearTrainerRoadId(workout.details.description)
+            else data.hasClearId(sourcePlatform, workout.details.description)
+    }
 
     override fun isTrainerRoadWorkoutUpToDate(source: Workout, target: Workout): Boolean {
         return isSyncedWorkoutUpToDate(source, target, Platform.TRAINER_ROAD)
@@ -206,7 +217,10 @@ class IntervalsWorkoutRepository(
             log.debug("Intervals.icu sync comparison differs: date or planned time")
             return false
         }
-        if (source.date != date || source.details.externalData.idFor(sourcePlatform) != target.details.externalData.idFor(sourcePlatform) ||
+        val targetSourceId = target.details.externalData.idFor(sourcePlatform) ?:
+            if (sourcePlatform == Platform.TRAINING_PEAKS)
+                SourceEventKey.parseTrainingPeaksExternalId(target.intervalsExternalId)?.id else null
+        if (source.date != date || source.details.externalData.idFor(sourcePlatform) != targetSourceId ||
             !hasExplicitSyncId(target, sourcePlatform)) {
             log.debug("Intervals.icu sync comparison differs: identity or date")
             return false
@@ -270,7 +284,9 @@ class IntervalsWorkoutRepository(
             targetData.hasClearTrainerRoadActivityId(target.details.description)
         else targetData.hasClearId(sourcePlatform, target.details.description)
         val keyMatches = sourceKey != null &&
-            (sourceKey == SourceEventKey.parse(target.intervalsExternalId) ||
+            (sourceKey == (if (sourcePlatform == Platform.TRAINING_PEAKS)
+                SourceEventKey.parseTrainingPeaksExternalId(target.intervalsExternalId)
+            else SourceEventKey.parse(target.intervalsExternalId)) ||
                 (noteKeyIsClear && sourceKey == SourceEventKey.from(sourcePlatform, targetData)))
         val targetId = target.details.externalData.idFor(sourcePlatform)
         if (sourceId.isNullOrBlank() || !hasExplicitSyncId(target, sourcePlatform) ||
@@ -395,6 +411,22 @@ class IntervalsWorkoutRepository(
             }
 
     }
+
+    @CatchFeignException(platform = Platform.INTERVALS)
+    override fun getCopyOnceDestinationEvents(startDate: LocalDate, endDate: LocalDate): List<CopyOnceDestinationEvent> =
+        intervalsApiClient.getEventsForCopyOnceDuplicateCheck(
+            calendarAccountId(), startDate.toString(), endDate.toString(),
+        ).asSequence()
+            .filter { it.isWorkout() }
+            .map {
+                CopyOnceDestinationEvent(
+                    it.id.toString(),
+                    it.name,
+                    it.start_date_local.toLocalDate(),
+                    it.external_id,
+                )
+            }
+            .toList()
 
     override fun getOtherWorkoutsForReconciliation(startDate: LocalDate, endDate: LocalDate): List<Workout> =
         getWorkoutsForReconciliation(LocalDate.of(1, 1, 1), LocalDate.of(9999, 12, 31))

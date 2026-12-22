@@ -18,6 +18,15 @@ import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.configura
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
+data class CopyOnceWindowSettings(
+    val lookbackDays: Int = 90,
+    val lookaheadDays: Int = 90,
+) {
+    init {
+        require(lookbackDays in 1..365)
+        require(lookaheadDays in 1..365)
+    }
+}
 
 @Service
 class ConfigurationService(
@@ -29,7 +38,14 @@ class ConfigurationService(
     private val log = LoggerFactory.getLogger(javaClass)
     private val platformInfoRepositoryMap = platformInfoRepositories.associateBy { it.platform() }
 
-    fun getConfiguration(key: String): String? = appConfigurationRepository.getConfiguration(key)
+    fun getConfiguration(key: String): String? =
+        appConfigurationRepository.getConfiguration(key) ?: copyOnceSettingDefaults[key]
+
+    fun copyOnceWindowSettings(): CopyOnceWindowSettings =
+        CopyOnceWindowSettings(
+            getValidatedCopyOnceSetting(COPY_ONCE_LOOKBACK_DAYS_KEY),
+            getValidatedCopyOnceSetting(COPY_ONCE_LOOKAHEAD_DAYS_KEY),
+        )
 
     fun getConfigurations(): AppConfiguration = AppConfiguration(
         appConfigurationRepository.getConfigurations().configMap +
@@ -58,8 +74,28 @@ class ConfigurationService(
     }
 
     fun updateConfiguration(request: UpdateConfigurationRequest): List<String> {
-        val errors = platformConfigurationRepositories.mapNotNull { updateConfiguration(request, it) }
-        if (errors.isEmpty()) handleDebugModeIfNecessary(request)
+        val copyOnceSettings = request.configMap.filterKeys { it in copyOnceSettingDefaults }
+        val copyOnceSettingErrors = copyOnceSettings.mapNotNull { (key, value) ->
+            validateCopyOnceSetting(key, value)
+        }
+        if (copyOnceSettingErrors.isNotEmpty()) {
+            return copyOnceSettingErrors
+        }
+        if (copyOnceSettings.isNotEmpty()) {
+            appConfigurationRepository.updateConfig(UpdateConfigurationRequest(copyOnceSettings))
+        }
+
+        val platformRequest = UpdateConfigurationRequest(
+            request.configMap.filterKeys { it !in copyOnceSettingDefaults }
+        )
+        val errors = if (platformRequest.configMap.isEmpty()) {
+            emptyList()
+        } else {
+            platformConfigurationRepositories.mapNotNull { updateConfiguration(platformRequest, it) }
+        }
+        if (errors.isEmpty() && platformRequest.configMap.isNotEmpty()) {
+            handleDebugModeIfNecessary(platformRequest)
+        }
         return errors
     }
 
@@ -87,5 +123,39 @@ class ConfigurationService(
             log.error("Configuration update failed in {} ({})", repository.javaClass.name, e.javaClass.name)
             "Configuration update failed; check the application logs"
         }
+    }
+
+    private fun validateCopyOnceSetting(key: String, value: String?): String? {
+        val days = value
+            ?.takeIf { it.matches(copyOnceSettingPattern) }
+            ?.toIntOrNull()
+        return if (days != null && days in MIN_COPY_ONCE_DAYS..MAX_COPY_ONCE_DAYS) {
+            null
+        } else {
+            "$key must be an integer between $MIN_COPY_ONCE_DAYS and $MAX_COPY_ONCE_DAYS"
+        }
+    }
+
+    private fun getValidatedCopyOnceSetting(key: String): Int {
+        val value = getConfiguration(key)
+        val error = validateCopyOnceSetting(key, value)
+        if (error != null) {
+            throw IllegalStateException("Invalid stored application setting: $error")
+        }
+        return requireNotNull(value).toInt()
+    }
+
+    companion object {
+        const val COPY_ONCE_LOOKBACK_DAYS_KEY = "copyOnceLookbackDays"
+        const val COPY_ONCE_LOOKAHEAD_DAYS_KEY = "copyOnceLookaheadDays"
+
+        private const val DEFAULT_COPY_ONCE_DAYS = "90"
+        private const val MIN_COPY_ONCE_DAYS = 1
+        private const val MAX_COPY_ONCE_DAYS = 365
+        private val copyOnceSettingPattern = Regex("\\d+")
+        private val copyOnceSettingDefaults = mapOf(
+            COPY_ONCE_LOOKBACK_DAYS_KEY to DEFAULT_COPY_ONCE_DAYS,
+            COPY_ONCE_LOOKAHEAD_DAYS_KEY to DEFAULT_COPY_ONCE_DAYS,
+        )
     }
 }

@@ -1,12 +1,15 @@
 package org.freekode.tp2intervals.app.workout
 
 import feign.FeignException
+import org.freekode.tp2intervals.app.confguration.CopyOnceWindowSettings
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
+import org.freekode.tp2intervals.domain.TrainingType
 import org.freekode.tp2intervals.domain.workout.CopyOnceMarker
 import org.freekode.tp2intervals.domain.workout.CopyOnceCalendarNote
 import org.freekode.tp2intervals.domain.workout.SourceEventKey
 import org.freekode.tp2intervals.domain.workout.Workout
+import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.WorkoutRepository
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.springframework.jdbc.core.JdbcTemplate
@@ -127,7 +130,10 @@ class CopyOnceService(
         val timezone: String,
     )
 
-    fun preview(request: CopyFromCalendarToCalendarRequest): CopyWorkoutsResponse = prepare(request).response(request)
+    fun preview(
+        request: CopyFromCalendarToCalendarRequest,
+        windowSettings: CopyOnceWindowSettings = CopyOnceWindowSettings(),
+    ): CopyWorkoutsResponse = prepare(request, windowSettings).response(request)
 
     fun countPending(source: Platform, sourceAccount: String, target: Platform, targetAccount: String): Int =
         requireNotNull(jdbc.queryForObject(
@@ -141,8 +147,12 @@ class CopyOnceService(
         return ScheduledDay(LocalDate.now(zone), zone.id)
     }
 
-    fun previewScheduled(request: CopyFromCalendarToCalendarRequest, timezone: String): ScheduledPreview {
-        val plan = prepare(request)
+    fun previewScheduled(
+        request: CopyFromCalendarToCalendarRequest,
+        timezone: String,
+        windowSettings: CopyOnceWindowSettings = CopyOnceWindowSettings(),
+    ): ScheduledPreview {
+        val plan = prepare(request, windowSettings)
         return ScheduledPreview(plan.response(request), plan.sourceAccount, plan.targetAccount, timezone)
     }
 
@@ -152,27 +162,36 @@ class CopyOnceService(
         return CopyOnceDefaultWindow(today.minusDays(14), today.plusDays(14), zone.id)
     }
 
-    fun execute(request: CopyFromCalendarToCalendarRequest): CopyWorkoutsResponse =
-        execute(request, null, null)
+    fun execute(
+        request: CopyFromCalendarToCalendarRequest,
+        windowSettings: CopyOnceWindowSettings = CopyOnceWindowSettings(),
+    ): CopyWorkoutsResponse = execute(request, null, null, windowSettings)
 
     fun executeScheduled(
         request: CopyFromCalendarToCalendarRequest,
         preview: ScheduledPreview,
         sourceAccount: String,
         targetAccount: String,
+        windowSettings: CopyOnceWindowSettings = CopyOnceWindowSettings(),
     ): CopyWorkoutsResponse {
         if (preview.sourceAccount != sourceAccount || preview.targetAccount != targetAccount) {
             throw CopyOnceScheduleAccountChangedException(request.sourcePlatform)
         }
-        return execute(request.copy(expectedActions = preview.response.previewActions), sourceAccount to targetAccount, ZoneId.of(preview.timezone))
+        return execute(
+            request.copy(expectedActions = preview.response.previewActions),
+            sourceAccount to targetAccount,
+            ZoneId.of(preview.timezone),
+            windowSettings,
+        )
     }
 
     private fun execute(
         request: CopyFromCalendarToCalendarRequest,
         expectedAccounts: Pair<String, String>?,
         scheduledZone: ZoneId?,
+        windowSettings: CopyOnceWindowSettings,
     ): CopyWorkoutsResponse {
-        val plan = prepare(request)
+        val plan = prepare(request, windowSettings)
         if (request.expectedActions == null || request.expectedActions != plan.actions(request)) {
             throw PlatformException(request.targetPlatform, "Copy once requires a current preview; preview again before syncing")
         }
@@ -199,11 +218,25 @@ class CopyOnceService(
                 throw CopyOnceSourceChangedException(request.sourcePlatform)
             }
             val key = arrayOf(request.sourcePlatform.name, plan.sourceAccount, sourceId, request.targetPlatform.name, plan.targetAccount)
-            val claimed = jdbc.update(
+            var claimed = jdbc.update(
                 "INSERT OR IGNORE INTO copy_once_records " +
                     "(source_platform, source_account, source_id, target_platform, target_account, state, source_date, last_source_date) VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)",
                 *key, requireNotNull(action.source.date).toString(), action.source.date.toString(),
             )
+            if (claimed != 1 && request.sourcePlatform == Platform.TRAINING_PEAKS &&
+                request.targetPlatform == Platform.INTERVALS) {
+                jdbc.update(
+                    "DELETE FROM copy_once_records WHERE source_platform = ? AND source_account = ? AND source_id = ? " +
+                        "AND target_platform = ? AND target_account = ? AND state = 'CONFIRMED' " +
+                        "AND (note_state IS NULL OR note_state = 'CONFIRMED')",
+                    *key,
+                )
+                claimed = jdbc.update(
+                    "INSERT OR IGNORE INTO copy_once_records " +
+                        "(source_platform, source_account, source_id, target_platform, target_account, state, source_date, last_source_date) VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)",
+                    *key, requireNotNull(action.source.date).toString(), action.source.date.toString(),
+                )
+            }
             if (claimed != 1) {
                 throw PlatformException(request.sourcePlatform, "A copy-once operation is already recorded; preview again and review it")
             }
@@ -365,7 +398,13 @@ class CopyOnceService(
     private fun withoutCopyMarkers(workout: Workout): Workout =
         workout.copy(details = workout.details.copy(description = CopyOnceMarker.withoutMarkers(workout.details.description)))
 
-    private fun prepare(request: CopyFromCalendarToCalendarRequest): Plan {
+    private fun prepare(
+        request: CopyFromCalendarToCalendarRequest,
+        windowSettings: CopyOnceWindowSettings,
+    ): Plan {
+        if (request.startDate > request.endDate) {
+            throw PlatformException(request.targetPlatform, "Start date must not be after end date")
+        }
         val sourceRepository = repositories.getValue(request.sourcePlatform)
         val targetRepository = repositories.getValue(request.targetPlatform)
         val sourceAccount = sourceRepository.calendarAccountId()
@@ -379,8 +418,12 @@ class CopyOnceService(
         } else {
             sourceRepository.getWorkoutsForReconciliation(request.startDate, request.endDate)
         }
-        if (source.any { it.date == null || it.date !in request.startDate..request.endDate ||
-                (it.details.externalData.idFor(request.sourcePlatform)?.toLongOrNull() ?: 0) <= 0 }) {
+        val isTrainingPeaksToIntervals =
+            request.sourcePlatform == Platform.TRAINING_PEAKS && request.targetPlatform == Platform.INTERVALS
+        if (!isTrainingPeaksToIntervals && source.any {
+                it.date == null || it.date !in request.startDate..request.endDate ||
+                    (it.details.externalData.idFor(request.sourcePlatform)?.toLongOrNull() ?: 0) <= 0
+            }) {
             throw PlatformException(request.sourcePlatform, "A source workout has an invalid ID or date; nothing was changed")
         }
         val defaultTime = request.defaultStartTime?.takeIf { it.isNotBlank() }?.let {
@@ -393,13 +436,32 @@ class CopyOnceService(
         val targetStart: LocalDate
         val targetEnd: LocalDate
         try {
-            targetStart = request.startDate.minusDays(14)
-            targetEnd = request.endDate.plusDays(14)
+            targetStart = request.startDate.minusDays(
+                if (isTrainingPeaksToIntervals) windowSettings.lookbackDays.toLong() else 14,
+            )
+            targetEnd = request.endDate.plusDays(
+                if (isTrainingPeaksToIntervals) windowSettings.lookaheadDays.toLong() else 14,
+            )
         } catch (e: DateTimeException) {
-            throw PlatformException(request.targetPlatform, "Cannot search 14 days around the selected range")
+            val searchWindow = if (isTrainingPeaksToIntervals) "the configured duplicate-check window" else "14 days"
+            throw PlatformException(request.targetPlatform, "Cannot search $searchWindow around the selected range")
         }
-        val targets = targetRepository.getWorkoutsForReconciliation(targetStart, targetEnd)
-        if (targets.any { it.date == null || it.date !in targetStart..targetEnd }) {
+        val targets = if (isTrainingPeaksToIntervals) {
+            targetRepository.getCopyOnceDestinationEvents(targetStart, targetEnd)
+                .filter { it.date in targetStart..targetEnd }
+                .map { event ->
+                    Workout(
+                        WorkoutDetails(TrainingType.UNKNOWN, event.name, null, null, null,
+                            ExternalData.empty().withIntervals(event.id)),
+                        event.date,
+                        null,
+                        intervalsExternalId = event.externalId,
+                    )
+                }
+        } else {
+            targetRepository.getWorkoutsForReconciliation(targetStart, targetEnd)
+        }
+        if (!isTrainingPeaksToIntervals && targets.any { it.date == null || it.date !in targetStart..targetEnd }) {
             throw PlatformException(request.targetPlatform, "A destination workout is outside the search range; nothing was changed")
         }
         val copies = mutableListOf<Action>()
@@ -413,7 +475,7 @@ class CopyOnceService(
         val handledTargetIds = mutableSetOf<String>()
         fun skip(workout: Workout, reason: SkippedSyncReason, candidates: List<Workout> = emptyList(), recordedId: String? = null, outsideDate: LocalDate? = null, relatedDate: LocalDate? = null, destinationCheck: CopyOnceDestinationCheck? = null, possibleDestinations: List<CopyOncePossibleDestination> = emptyList()) {
             skipped.add(SkippedSyncWorkout(
-                requireNotNull(workout.date), workout.details.name, null,
+                workout.date ?: request.startDate, workout.details.name, null,
                 (candidates.mapNotNull { it.details.externalData.intervalsId } +
                     listOfNotNull(recordedId.takeIf { request.targetPlatform == Platform.INTERVALS })).distinct(), reason,
                 (candidates.mapNotNull { it.details.externalData.trainingPeaksId } +
@@ -426,18 +488,35 @@ class CopyOnceService(
             ))
         }
         for (workout in selected) {
-            val sourceId = requireNotNull(workout.details.externalData.idFor(request.sourcePlatform))
-            if (sourceIds[sourceId]?.size != 1 || workout.protectedFromTrainerRoadSync) {
+            val sourceId = if (isTrainingPeaksToIntervals) {
+                workout.details.externalData.trainingPeaksId
+            } else {
+                requireNotNull(workout.details.externalData.idFor(request.sourcePlatform))
+            }
+            if (isTrainingPeaksToIntervals &&
+                ((sourceId?.toLongOrNull() ?: 0) <= 0 || workout.date == null || workout.date !in request.startDate..request.endDate)) {
+                skip(workout, if ((sourceId?.toLongOrNull() ?: 0) <= 0) {
+                    SkippedSyncReason.COPY_ONCE_INVALID_SOURCE_ID
+                } else {
+                    SkippedSyncReason.COPY_ONCE_UNCERTAIN
+                })
+                continue
+            }
+            if (sourceId == null || sourceIds[sourceId]?.size != 1 ||
+                (!isTrainingPeaksToIntervals && workout.protectedFromTrainerRoadSync)) {
                 skip(workout, SkippedSyncReason.COPY_ONCE_UNCERTAIN)
                 continue
             }
-            val markers = CopyOnceMarker.parseDescription(workout.details.description)
-            if (markers == null || markers.any { it.source != request.sourcePlatform || it.sourceId != sourceId }) {
+            val markers = if (isTrainingPeaksToIntervals) emptyList() else
+                CopyOnceMarker.parseDescription(workout.details.description)
+            if (!isTrainingPeaksToIntervals &&
+                (markers == null || markers.any { it.source != request.sourcePlatform || it.sourceId != sourceId })) {
                 skip(workout, SkippedSyncReason.COPY_ONCE_UNCERTAIN)
                 continue
             }
-            val relevant = markers.filter { it.target == request.targetPlatform && it.targetAccount == targetAccount }
-            val record = findRecord(request, sourceAccount, sourceId, targetAccount)
+            val relevant = markers.orEmpty().filter { it.target == request.targetPlatform && it.targetAccount == targetAccount }
+            val recorded = findRecord(request, sourceAccount, sourceId, targetAccount)
+            var record = recorded
             fun findCandidates(): List<Workout> {
                 val key = SourceEventKey.from(request.sourcePlatform, workout.details.externalData)
                 return targets.filter { target ->
@@ -457,16 +536,22 @@ class CopyOnceService(
                     if (id == null || id == recordedId) null
                     else CopyOncePossibleDestination(id, requireNotNull(candidate.date))
                 }.distinct()
-            if (relevant.size > 1 || record?.state == "PENDING" ||
-                (record != null && (record.state != "CONFIRMED" || (record.targetId?.toLongOrNull() ?: 0) <= 0 ||
-                    (relevant.isNotEmpty() && relevant.single().targetId != record.targetId)))) {
-                val recordedTargets = targets.filter { it.details.externalData.idFor(request.targetPlatform) == record?.targetId && record?.targetId != null }
+            val recordForLegacyChecks = record
+            if (!isTrainingPeaksToIntervals &&
+                (relevant.size > 1 || recordForLegacyChecks?.state == "PENDING" ||
+                    (recordForLegacyChecks != null && (recordForLegacyChecks.state != "CONFIRMED" || (recordForLegacyChecks.targetId?.toLongOrNull() ?: 0) <= 0 ||
+                        (relevant.isNotEmpty() && relevant.single().targetId != recordForLegacyChecks.targetId))))) {
+                val recordedTargets = targets.filter {
+                    it.details.externalData.idFor(request.targetPlatform) == recordForLegacyChecks?.targetId &&
+                        recordForLegacyChecks?.targetId != null
+                }
                 var destinationCheck: CopyOnceDestinationCheck? = null
-                val recordedDate = if (record?.state == "CONFIRMED" && (record.targetId?.toLongOrNull() ?: 0) > 0) {
+                val recordedDate = if (recordForLegacyChecks?.state == "CONFIRMED" &&
+                    (recordForLegacyChecks.targetId?.toLongOrNull() ?: 0) > 0) {
                     when (recordedTargets.size) {
                         1 -> recordedTargets.single().date
                         0 -> try {
-                            targetRepository.getWorkoutLocation(requireNotNull(record.targetId)).also {
+                            targetRepository.getWorkoutLocation(requireNotNull(recordForLegacyChecks.targetId)).also {
                                 if (it == null) destinationCheck = CopyOnceDestinationCheck.NOT_FOUND_OR_INACCESSIBLE
                             }
                         } catch (e: FeignException) {
@@ -482,12 +567,55 @@ class CopyOnceService(
                         }
                     }
                 } else null
-                skip(workout, SkippedSyncReason.COPY_ONCE_UNCERTAIN, recordedTargets, record?.targetId,
-                    relatedDate = recordedDate, destinationCheck = destinationCheck, possibleDestinations = possibleDestinations(record?.targetId))
+                skip(workout, SkippedSyncReason.COPY_ONCE_UNCERTAIN, recordedTargets, recordForLegacyChecks?.targetId,
+                    relatedDate = recordedDate, destinationCheck = destinationCheck,
+                    possibleDestinations = possibleDestinations(recordForLegacyChecks?.targetId))
                 continue
             }
-            val marker = relevant.singleOrNull() ?: record?.targetId?.let {
-                CopyOnceMarker(request.sourcePlatform, sourceId, request.targetPlatform, targetAccount, it)
+            val marker = if (isTrainingPeaksToIntervals) {
+                val sourceKey = SourceEventKey.from(Platform.TRAINING_PEAKS, workout.details.externalData)
+                val matches = targets.filter {
+                    sourceKey != null && SourceEventKey.parseTrainingPeaksExternalId(it.intervalsExternalId) == sourceKey &&
+                        it.date != null && it.date in targetStart..targetEnd
+                }
+                val pendingNote = recorded?.noteState != null && recorded.noteState != "CONFIRMED"
+                if (pendingNote) {
+                    skip(workout, SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN, recordedId = recorded?.targetId)
+                }
+                when {
+                    matches.size > 1 -> {
+                        skip(
+                            workout,
+                            SkippedSyncReason.COPY_ONCE_UNCERTAIN,
+                            matches,
+                            destinationCheck = CopyOnceDestinationCheck.MULTIPLE_MATCHES,
+                            possibleDestinations = matches.mapNotNull { target ->
+                                val id = target.details.externalData.intervalsId
+                                val date = target.date
+                                if (id != null && date != null) CopyOncePossibleDestination(id, date) else null
+                            },
+                        )
+                        continue
+                    }
+                    matches.isEmpty() -> {
+                        if (pendingNote) continue
+                        if (recorded?.state == "PENDING") {
+                            skip(workout, SkippedSyncReason.COPY_ONCE_UNCERTAIN, recordedId = recorded.targetId)
+                            continue
+                        }
+                        copies.add(Action(workout.withStartTime(workout.startTime ?: defaultTime), null))
+                        continue
+                    }
+                    else -> {
+                        val targetId = requireNotNull(matches.single().details.externalData.intervalsId)
+                        record = recorded?.takeIf { it.state == "CONFIRMED" && it.targetId == targetId }
+                        CopyOnceMarker(request.sourcePlatform, sourceId, request.targetPlatform, targetAccount, targetId)
+                    }
+                }
+            } else {
+                relevant.singleOrNull() ?: record?.targetId?.let {
+                    CopyOnceMarker(request.sourcePlatform, sourceId, request.targetPlatform, targetAccount, it)
+                }
             }
             if (marker != null) {
                 val destination = targets.filter { it.details.externalData.idFor(request.targetPlatform) == marker.targetId }
@@ -498,8 +626,11 @@ class CopyOnceService(
                     val foundDate = requireNotNull(destination.single().date)
                     targetDate = foundDate
                     locationVerified = true
-                    if (foundDate in request.startDate..request.endDate) {
-                        matched.add(MatchedSyncWorkout(requireNotNull(workout.date), workout.details.name, null, request.sourcePlatform, sourceId))
+                    if (foundDate in request.startDate..request.endDate || isTrainingPeaksToIntervals) {
+                        matched.add(MatchedSyncWorkout(
+                            requireNotNull(workout.date), workout.details.name, null, request.sourcePlatform, sourceId,
+                            marker.targetId.takeIf { request.targetPlatform == Platform.INTERVALS }, foundDate,
+                        ))
                     } else {
                         skip(workout, SkippedSyncReason.COPY_ONCE_TARGET_OUTSIDE_WINDOW, recordedId = marker.targetId, outsideDate = foundDate)
                     }
@@ -525,12 +656,13 @@ class CopyOnceService(
                 }
                 val date = requireNotNull(workout.date)
                 val noteCount = notes.size
-                if (request.sourcePlatform == Platform.TRAINING_PEAKS && request.targetPlatform == Platform.INTERVALS) {
+                if (request.sourcePlatform == Platform.TRAINING_PEAKS && request.targetPlatform == Platform.INTERVALS &&
+                    (!isTrainingPeaksToIntervals || recorded == null || record != null)) {
                     var existingNote: CopyOnceCalendarNote? = null
                     val invalidNote = if (request.copyOnceMoveNotes && record?.noteState == "CONFIRMED" &&
                         record.noteId != null && record.noteDate != null && record.noteDescription != null) {
                         try {
-                            existingNote = targetRepository.getCopyOnceNote(record.noteId)
+                            existingNote = targetRepository.getCopyOnceNote(requireNotNull(record.noteId))
                             val current = existingNote
                             current == null || current.name != MOVE_NOTE_NAME ||
                                 current.externalId != noteExternalId(sourceId, marker.targetId) ||
@@ -545,9 +677,6 @@ class CopyOnceService(
                         skip(workout, SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN, recordedId = marker.targetId)
                     }
                     val pendingNote = record?.noteState != null && record.noteState != "CONFIRMED"
-                    if (request.copyOnceMoveNotes && pendingNote) {
-                        skip(workout, SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN, recordedId = marker.targetId)
-                    }
                     if (request.copyOnceMoveNotes && locationVerified && targetDate != null && !invalidNote && !pendingNote) {
                         if (record == null) {
                             trackedDates.add(TrackDate(workout, marker.targetId, targetDate, null))
@@ -581,7 +710,15 @@ class CopyOnceService(
                         }
                     }
                 }
-                if (notes.size == noteCount && locationVerified && targetDate != null && targetDate != date && targetDate in request.startDate..request.endDate) {
+                if (isTrainingPeaksToIntervals && locationVerified && targetDate != null && targetDate != date) {
+                    skip(
+                        workout,
+                        SkippedSyncReason.COPY_ONCE_DATES_DIFFER,
+                        recordedId = marker.targetId,
+                        relatedDate = targetDate,
+                    )
+                } else if (notes.size == noteCount && locationVerified && targetDate != null &&
+                    targetDate != date && targetDate in request.startDate..request.endDate) {
                     skip(workout,
                         if (record?.lastSourceDate != null && record.lastSourceDate != date) SkippedSyncReason.COPY_ONCE_SOURCE_DATE_CHANGED
                         else SkippedSyncReason.COPY_ONCE_DATES_DIFFER,

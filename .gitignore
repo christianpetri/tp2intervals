@@ -8,3 +8,5 @@ node_modules
 
 .idea
 .vscode
+/.local/handoffs/
+/boot/src/main/resources/static/

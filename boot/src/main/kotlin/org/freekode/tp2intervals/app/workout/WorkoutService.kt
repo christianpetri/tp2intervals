@@ -1,5 +1,7 @@
 package org.freekode.tp2intervals.app.workout
 
+import org.freekode.tp2intervals.app.confguration.ConfigurationService
+import org.freekode.tp2intervals.app.confguration.CopyOnceWindowSettings
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.librarycontainer.LibraryContainerRepository
@@ -22,6 +24,7 @@ class WorkoutService(
     workoutRepositories: List<WorkoutRepository>,
     planRepositories: List<LibraryContainerRepository>,
     private val copyOnceService: CopyOnceService? = null,
+    private val configurationService: ConfigurationService? = null,
 ) {
     private val log = LoggerFactory.getLogger(this.javaClass)
     private val workoutRepositoryMap = workoutRepositories.associateBy { it.platform() }
@@ -29,6 +32,10 @@ class WorkoutService(
     private val calendarLock = Any()
 
     fun validateCalendarRequest(request: CopyFromCalendarToCalendarRequest) {
+        if (request.selectedAddActions != null &&
+            (request.trainerRoadSyncMode != TrainerRoadSyncMode.ADD_MISSING || request.expectedActions == null)) {
+            throw PlatformException(request.targetPlatform, "Selecting additions requires an Add Missing preview")
+        }
         if (request.refreshSynced) {
             throw PlatformException(request.targetPlatform, "The old refresh option is no longer supported; select the new removal option explicitly")
         }
@@ -69,19 +76,32 @@ class WorkoutService(
             request.sourcePlatform, request.targetPlatform, request.trainerRoadSyncMode)
         validateCalendarRequest(request)
         if (request.trainerRoadSyncMode == TrainerRoadSyncMode.COPY_ONCE) {
-            return requireNotNull(copyOnceService).execute(request).also { logSyncResult(request, it) }
+            return requireNotNull(copyOnceService).execute(request, copyOnceWindowSettings()).also { logSyncResult(request, it) }
         }
         if (request.trainerRoadSyncMode == null && request.skipSynced && request.targetPlatform == Platform.INTERVALS &&
             request.sourcePlatform in listOf(Platform.TRAINER_ROAD, Platform.TRAINING_PEAKS)) {
             return executeCalendarCopy(request.copy(trainerRoadSyncMode = TrainerRoadSyncMode.ADD_MISSING), requireIdentified = true)
         }
         if (request.trainerRoadSyncMode != null) {
-            val plan = prepareCalendarSync(request)
+            var plan = prepareCalendarSync(request)
             if (requireIdentified && plan.unidentifiedActivityDates.isNotEmpty()) {
                 throw PlatformException(request.sourcePlatform, "TrainerRoad activities have no workout IDs; review them before copying this date range")
             }
             if (request.expectedActions != null && request.expectedActions != plan.actions()) {
                 throw PlatformException(request.targetPlatform, "The sync plan changed after preview; preview it again before syncing")
+            }
+            request.selectedAddActions?.let { selected ->
+                val actions = plan.actions()
+                if (selected.isEmpty() || selected.distinct().size != selected.size ||
+                    actions.distinct().size != actions.size ||
+                    selected.any { it.action != SyncAction.ADD || it !in actions }) {
+                    throw PlatformException(request.targetPlatform, "Invalid selected additions; preview again")
+                }
+                val selectedSet = selected.toSet()
+                plan = plan.copy(toCopy = plan.toCopy.filter { workout ->
+                    plan.copy(toCopy = listOf(workout), toUpdate = emptyList(), toRemove = emptyList())
+                        .actions().single() in selectedSet
+                })
             }
             if (request.trainerRoadSyncMode == TrainerRoadSyncMode.MIRROR && request.expectedActions != null &&
                 request.sourcePlatform == Platform.TRAINER_ROAD &&
@@ -179,7 +199,7 @@ class WorkoutService(
         }
 
         if (request.trainerRoadSyncMode == TrainerRoadSyncMode.COPY_ONCE) {
-            return requireNotNull(copyOnceService).preview(request)
+            return requireNotNull(copyOnceService).preview(request, copyOnceWindowSettings())
         }
         return prepareCalendarSync(request).response(request).also {
             log.debug(
@@ -195,7 +215,7 @@ class WorkoutService(
         val day = service.scheduledDay()
         val calendarRequest = request.forToday(day.date)
         validateCalendarRequest(calendarRequest)
-        return service.previewScheduled(calendarRequest, day.timezone)
+        return service.previewScheduled(calendarRequest, day.timezone, copyOnceWindowSettings())
     }
 
     fun runScheduled(action: () -> CopyWorkoutsResponse?): CopyWorkoutsResponse? =
@@ -207,14 +227,19 @@ class WorkoutService(
             val day = service.scheduledDay()
             val calendarRequest = request.forToday(day.date)
             validateCalendarRequest(calendarRequest)
-            val preview = service.previewScheduled(calendarRequest, day.timezone)
+            val settings = copyOnceWindowSettings()
+            val preview = service.previewScheduled(calendarRequest, day.timezone, settings)
             service.executeScheduled(
                 calendarRequest,
                 preview,
                 requireNotNull(request.copyOnceSourceAccount),
                 requireNotNull(request.copyOnceTargetAccount),
+                settings,
             ).also { logSyncResult(calendarRequest, it) }
         }
+
+    private fun copyOnceWindowSettings(): CopyOnceWindowSettings =
+        configurationService?.copyOnceWindowSettings() ?: CopyOnceWindowSettings()
 
     fun pendingScheduledCopyOnce(request: C2CTodayScheduledRequest): Int =
         requireNotNull(copyOnceService).countPending(
@@ -328,7 +353,9 @@ class WorkoutService(
         val otherTargets = if (useEventKeys) targetRepository.getOtherWorkoutsForReconciliation(request.startDate, request.endDate) else emptyList()
         val allTargets = targets + otherTargets
         fun targetEventKey(target: Workout): SourceEventKey? {
-            val external = SourceEventKey.parse(target.intervalsExternalId)
+            val external = if (request.sourcePlatform == Platform.TRAINING_PEAKS)
+                SourceEventKey.parseTrainingPeaksExternalId(target.intervalsExternalId)
+            else SourceEventKey.parse(target.intervalsExternalId)
             if (external?.platform == request.sourcePlatform) return external
             val data = target.details.externalData
             val clear = if (request.sourcePlatform == Platform.TRAINER_ROAD)
@@ -336,13 +363,19 @@ class WorkoutService(
             else data.hasClearId(request.sourcePlatform, target.details.description)
             return if (clear) SourceEventKey.from(request.sourcePlatform, data) else null
         }
+        fun hasConflictingRawTrainingPeaksId(target: Workout): Boolean {
+            if (!useEventKeys || request.sourcePlatform != Platform.TRAINING_PEAKS ||
+                SourceEventKey.parse(target.intervalsExternalId) != null) return false
+            val raw = SourceEventKey.parseTrainingPeaksExternalId(target.intervalsExternalId) ?: return false
+            return ExternalData.idsInDescription(Platform.TRAINING_PEAKS, target.details.description).any { it != raw.id }
+        }
         val stableSources = if (useEventKeys) source.mapNotNull {
             SourceEventKey.from(request.sourcePlatform, it.details.externalData)?.let { key -> key to it }
         }.groupBy({ it.first }, { it.second }) else emptyMap()
         val stableTargets = if (useEventKeys) allTargets.mapNotNull {
             targetEventKey(it)?.let { key -> key to it }
         }.groupBy({ it.first }, { it.second }) else emptyMap()
-        val ambiguousStableTargets = if (useEventKeys) allTargets.filter { it.protectedFromTrainerRoadSync }
+        val ambiguousStableTargets = if (useEventKeys) allTargets.filter { it.protectedFromTrainerRoadSync || hasConflictingRawTrainingPeaksId(it) }
             .flatMap { target ->
                 val ids = if (request.sourcePlatform == Platform.TRAINER_ROAD)
                     ExternalData.trainerRoadActivityIdsInDescription(target.details.description)
@@ -419,12 +452,20 @@ class WorkoutService(
                 possibleLegacyMoves.isNotEmpty() -> skip(workout, SkippedSyncReason.PROTECTED_EVENT, possibleLegacyMoves)
                 matches.size > 1 -> skip(workout, SkippedSyncReason.DUPLICATE_INTERVALS_ID, matches)
                 matches.isEmpty() -> toCopy.add(workout)
-                matches.single().protectedFromTrainerRoadSync -> skip(workout, SkippedSyncReason.PROTECTED_EVENT, matches)
+                matches.single().protectedFromTrainerRoadSync || hasConflictingRawTrainingPeaksId(matches.single()) ->
+                    skip(workout, SkippedSyncReason.PROTECTED_EVENT, matches)
                 request.sourcePlatform == Platform.TRAINER_ROAD && request.targetPlatform == Platform.TRAINING_PEAKS &&
                     workout.details.externalData.hasConflictingTrainerRoadActivityId(matches.single().details.externalData) ->
                     skip(workout, SkippedSyncReason.CONFLICTING_TRAINERROAD_OCCURRENCE_ID, matches)
                 mode == TrainerRoadSyncMode.ADD_MISSING -> recordMatch(workout)
-                !eligible(matches.single()) -> skip(workout, SkippedSyncReason.PROTECTED_EVENT, matches)
+                !eligible(matches.single()) -> {
+                    val target = matches.single()
+                    val unverifiedRawId = useEventKeys && request.sourcePlatform == Platform.TRAINING_PEAKS &&
+                        SourceEventKey.parse(target.intervalsExternalId) == null &&
+                        SourceEventKey.parseTrainingPeaksExternalId(target.intervalsExternalId) != null
+                    skip(workout, if (unverifiedRawId) SkippedSyncReason.UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID
+                        else SkippedSyncReason.PROTECTED_EVENT, matches)
+                }
                 request.sourcePlatform == Platform.TRAINING_PEAKS && request.targetPlatform == Platform.INTERVALS &&
                     workout.details.externalData.hasConflictingTrainerRoadId(matches.single().details.externalData) ->
                     skip(workout, SkippedSyncReason.CONFLICTING_TRAINERROAD_ID, matches)

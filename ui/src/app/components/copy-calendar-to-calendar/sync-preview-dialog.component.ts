@@ -1,6 +1,7 @@
 import {Component, Inject} from '@angular/core';
 import {MAT_DIALOG_DATA, MatDialogActions, MatDialogClose, MatDialogContent, MatDialogTitle} from '@angular/material/dialog';
 import {MatButtonModule} from '@angular/material/button';
+import {MatCheckboxModule} from '@angular/material/checkbox';
 import {Platform} from 'infrastructure/platform';
 
 export interface SkippedSyncWorkout {
@@ -17,7 +18,7 @@ export interface SkippedSyncWorkout {
   relatedDate?: string | null;
   destinationCheck?: 'NOT_FOUND_OR_INACCESSIBLE' | 'LOOKUP_FAILED' | 'MULTIPLE_MATCHES' | null;
   possibleDestinations?: Array<{id: string, date: string}>;
-  reason: 'DUPLICATE_TRAINERROAD_ID' | 'DUPLICATE_SOURCE_ID' | 'DUPLICATE_INTERVALS_ID' | 'CONFLICTING_TRAINERROAD_ID' | 'CONFLICTING_TRAINERROAD_OCCURRENCE_ID' | 'PROTECTED_EVENT' | 'UNIDENTIFIED_ACTIVITY' | 'UNVERIFIED_SOURCE_DELETION' | 'COPY_ONCE_UNCERTAIN' | 'COPY_ONCE_MISSING' | 'COPY_ONCE_TARGET_OUTSIDE_WINDOW' | 'COPY_ONCE_SOURCE_OUTSIDE_WINDOW' | 'COPY_ONCE_NOTE_UNCERTAIN' | 'COPY_ONCE_NOTE_OUTSIDE_WINDOW' | 'COPY_ONCE_SOURCE_DATE_CHANGED' | 'COPY_ONCE_DATES_DIFFER';
+  reason: 'DUPLICATE_TRAINERROAD_ID' | 'DUPLICATE_SOURCE_ID' | 'DUPLICATE_INTERVALS_ID' | 'CONFLICTING_TRAINERROAD_ID' | 'CONFLICTING_TRAINERROAD_OCCURRENCE_ID' | 'PROTECTED_EVENT' | 'UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID' | 'UNIDENTIFIED_ACTIVITY' | 'UNVERIFIED_SOURCE_DELETION' | 'COPY_ONCE_UNCERTAIN' | 'COPY_ONCE_MISSING' | 'COPY_ONCE_TARGET_OUTSIDE_WINDOW' | 'COPY_ONCE_SOURCE_OUTSIDE_WINDOW' | 'COPY_ONCE_NOTE_UNCERTAIN' | 'COPY_ONCE_NOTE_OUTSIDE_WINDOW' | 'COPY_ONCE_SOURCE_DATE_CHANGED' | 'COPY_ONCE_DATES_DIFFER' | 'COPY_ONCE_INVALID_SOURCE_ID';
 }
 
 export interface MatchedSyncWorkout {
@@ -26,6 +27,8 @@ export interface MatchedSyncWorkout {
   trainerRoadId?: string | null;
   sourcePlatform?: string | null;
   sourceId?: string | null;
+  intervalsId?: string | null;
+  targetDate?: string | null;
 }
 
 export function describeSkippedIdentity(workout: SkippedSyncWorkout): string {
@@ -51,6 +54,7 @@ export function describeSkippedReason(workout: SkippedSyncWorkout): string {
     CONFLICTING_TRAINERROAD_ID: 'TrainingPeaks and Intervals.icu have conflicting TrainerRoad IDs',
     CONFLICTING_TRAINERROAD_OCCURRENCE_ID: 'source and destination have conflicting TrainerRoad occurrence IDs',
     PROTECTED_EVENT: `destination workout needs review; check its ${sourceName} ID and workout details`,
+    UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID: 'raw external ID has no matching TrainingPeaks description marker; Mirror will not update it until reviewed',
     UNIDENTIFIED_ACTIVITY: 'stale removal was paused due to an activity without an ID (older policy)',
     UNVERIFIED_SOURCE_DELETION: 'source deletion cannot be verified; review before removing',
     COPY_ONCE_UNCERTAIN: workout.relatedDate
@@ -65,10 +69,11 @@ export function describeSkippedReason(workout: SkippedSyncWorkout): string {
     COPY_ONCE_MISSING: 'recorded copy was not found or is not accessible; deletion cannot be confirmed and it will not be recreated',
     COPY_ONCE_TARGET_OUTSIDE_WINDOW: 'linked destination is outside the selected source range; it will not be changed',
     COPY_ONCE_SOURCE_OUTSIDE_WINDOW: 'linked source is outside the selected range; it will not be changed',
-    COPY_ONCE_NOTE_UNCERTAIN: 'move note is missing, changed, or pending; review before retrying',
+    COPY_ONCE_NOTE_UNCERTAIN: 'move note is missing, changed, or pending; review before retrying. A pending note may also block a new copy.',
     COPY_ONCE_NOTE_OUTSIDE_WINDOW: `existing move note is outside the window on ${workout.outsideDate}; it will not be changed`,
     COPY_ONCE_SOURCE_DATE_CHANGED: 'source date changed since it was last confirmed; the destination will not be changed',
     COPY_ONCE_DATES_DIFFER: 'source and destination dates differ; neither workout will be changed',
+    COPY_ONCE_INVALID_SOURCE_ID: 'TrainingPeaks workout ID is invalid; the workout was not copied',
   };
   const possibleDestinations = workout.possibleDestinations?.length
     ? `; other possible destination matches (not confirmed): ${workout.possibleDestinations.map(candidate => `ID ${candidate.id} on ${candidate.date}`).join(', ')}`
@@ -110,13 +115,15 @@ export interface SyncPreview {
   scheduling?: boolean;
   scheduleTimezone?: string;
   allowCopyOnceSourceWrite?: boolean;
+  copyOnceLookbackDays?: number;
+  copyOnceLookaheadDays?: number;
   previewActions: Array<{action: string, date: string, name: string, trainerRoadId?: string | null, sourcePlatform?: string | null, sourceId?: string | null, intervalsId: string | null, trainingPeaksId?: string | null, previousDate?: string | null, targetDate?: string | null, previousNoteDate?: string | null}>;
 }
 
 @Component({
   selector: 'sync-preview-dialog',
   standalone: true,
-  imports: [MatDialogTitle, MatDialogContent, MatDialogActions, MatDialogClose, MatButtonModule],
+  imports: [MatDialogTitle, MatDialogContent, MatDialogActions, MatDialogClose, MatButtonModule, MatCheckboxModule],
   styles: [`
     .preview-summary {
       display: flex;
@@ -177,15 +184,17 @@ export interface SyncPreview {
     <mat-dialog-content>
       <p>{{data.startDate}} to {{data.endDate}}</p>
       @if (data.scheduling) {
-        <p>Creating this job does not sync now. Each run checks today in {{data.scheduleTimezone}}, including new workouts, until you delete the job. Missing and uncertain copies are skipped. Tracking codes and move notes are manual only.</p>
-        <p>The destination is searched 14 days before and after today. Unrecorded copies beyond that search or in disabled calendars may be duplicated. Back up your app data.</p>
+        <p>Creating this job does not sync now. Each run checks today in {{data.scheduleTimezone}}, including new workouts, until you delete the job. {{isTrainingPeaksToIntervalsCopyOnce ? 'If no external-ID match is found, a copy may be created again.' : 'Missing and uncertain copies are skipped.'}} Tracking codes and move notes are manual only.</p>
+      }
+      @if (data.trainerRoadSyncMode === 'COPY_ONCE') {
+        <p>{{copyOnceSearchDescription}} Copies outside this search window may be copied again.</p>
       }
       @if (data.skipped) {
         <p class="preview-note"><strong>{{data.skipped}} {{data.skipped === 1 ? 'entry was' : 'entries were'}} skipped — review manually.</strong> See details below.</p>
       }
       @if (hasChanges) {
         <div class="preview-summary" aria-label="Planned changes">
-          @if (data.copied) { <span>{{data.copied}} {{data.copied === 1 ? 'workout' : 'workouts'}} to add</span> }
+          @if (data.copied) { <span>{{isAddSelection ? selectedAddCount + ' of ' + data.copied + ' selected to add' : isTrainingPeaksToIntervalsCopyOnce ? 'Ready to copy: ' + data.copied : data.copied + ' ' + (data.copied === 1 ? 'workout' : 'workouts') + ' to add'}}</span> }
           @if (data.updated) { <span>{{data.updated}} {{data.updated === 1 ? 'workout' : 'workouts'}} to update</span> }
           @if (data.removed) { <span>{{data.removed}} {{data.removed === 1 ? 'workout' : 'workouts'}} to remove</span> }
           @if (data.adopted) { <span>{{data.adopted}} existing {{data.adopted === 1 ? 'match' : 'matches'}} to record</span> }
@@ -201,11 +210,21 @@ export interface SyncPreview {
         @if (data.moveNotes) {
           <p class="preview-note">Move notes are added to the Intervals.icu calendar; they do not move the copy. The shown location may become outdated.</p>
         }
+        @if (isAddSelection) {
+          <button mat-button type="button" (click)="selectAllAdds()">Select all</button>
+          <button mat-button type="button" (click)="clearAdds()">Select none</button>
+        }
         <ul class="preview-list">
           @for (action of data.previewActions; track $index) {
             <li class="preview-action">
               <div class="preview-action-heading">
-                <span class="preview-action-label">{{actionLabel(action.action, action.previousDate)}} · {{action.name}}{{isTrackingCodeAction(action) ? ' †' : ''}}</span>
+                @if (isAddSelection && action.action === 'ADD') {
+                  <mat-checkbox [checked]="selectedAddIndexes.has($index)" [attr.aria-label]="'Add ' + action.name + ' on ' + action.date" (change)="setAddSelected($index, $event.checked)">
+                    <span class="preview-action-label">Add · {{action.name}}</span>
+                  </mat-checkbox>
+                } @else {
+                  <span class="preview-action-label">{{actionLabel(action.action, action.previousDate)}} · {{action.name}}{{isTrackingCodeAction(action) ? ' †' : ''}}</span>
+                }
               </div>
               <p class="preview-action-detail">{{action.date}} · {{syncIdentity(action)}}</p>
               @if (action.action === 'CREATE_MOVE_NOTE' || action.action === 'UPDATE_MOVE_NOTE') {
@@ -225,13 +244,19 @@ export interface SyncPreview {
         <p><strong>{{data.scheduling ? 'No changes planned today.' : 'No changes planned.'}}</strong></p>
       }
       @if (data.alreadySynced) {
-        <p>{{data.trainerRoadSyncMode === 'ADD_MISSING' ? 'Existing matches (not checked for changes)' : data.trainerRoadSyncMode === 'COPY_ONCE' ? 'Previously copied' : 'Unchanged matches'}}: {{data.alreadySynced}}</p>
+        <p>{{data.trainerRoadSyncMode === 'ADD_MISSING' ? 'Existing matches (not checked for changes)' : isTrainingPeaksToIntervalsCopyOnce ? 'Already exists' : data.trainerRoadSyncMode === 'COPY_ONCE' ? 'Previously copied' : 'Unchanged matches'}}: {{data.alreadySynced}}</p>
+        @if (isTrainingPeaksToIntervalsCopyOnce && dateChangedCount) {
+          <p>Date changed (included in Already exists): {{dateChangedCount}}</p>
+        }
         @if (data.matchedWorkouts?.length) {
           <ul class="preview-list">
             @for (workout of data.matchedWorkouts; track $index) {
               <li class="preview-action">
                 <span class="preview-action-label">{{workout.name}}</span>
                 <p class="preview-action-detail">{{workout.date}} · {{syncIdentity(workout)}}</p>
+                @if (workout.targetDate) {
+                  <p class="preview-action-detail">Intervals.icu copy: {{workout.targetDate}}@if (workout.intervalsId) { (event ID {{workout.intervalsId}}) }{{workout.targetDate !== workout.date ? ' · date mismatch; no automatic move' : ''}}</p>
+                }
               </li>
             }
           </ul>
@@ -289,7 +314,7 @@ export interface SyncPreview {
     <mat-dialog-actions align="end">
       <button mat-button [mat-dialog-close]="false" cdkFocusInitial>{{hasChanges || data.scheduling ? 'Cancel' : 'Close'}}</button>
       @if (hasChanges || data.scheduling) {
-        <button mat-raised-button color="primary" [mat-dialog-close]="true">{{data.scheduling ? 'Create recurring job' : 'Sync workouts'}}</button>
+        <button mat-raised-button color="primary" [disabled]="isAddSelection && selectedAddCount === 0" [mat-dialog-close]="isAddSelection ? selectedAddResult : true">{{data.scheduling ? 'Create recurring job' : 'Sync workouts'}}</button>
       }
     </mat-dialog-actions>
   `
@@ -297,7 +322,39 @@ export interface SyncPreview {
 export class SyncPreviewDialogComponent {
   readonly describeSkippedWorkout = describeSkippedWorkout;
   readonly describeSkippedReason = describeSkippedReason;
-  constructor(@Inject(MAT_DIALOG_DATA) public data: SyncPreview) {}
+  readonly selectedAddIndexes = new Set<number>();
+  constructor(@Inject(MAT_DIALOG_DATA) public data: SyncPreview) {
+    this.selectAllAdds();
+  }
+
+  get isAddSelection(): boolean {
+    return this.data.trainerRoadSyncMode === 'ADD_MISSING' && !this.data.scheduling &&
+      this.data.previewActions.some(action => action.action === 'ADD');
+  }
+
+  get selectedAddCount(): number {
+    return this.selectedAddIndexes.size;
+  }
+
+  get selectedAddResult(): {selectedAddActions: SyncPreview['previewActions']} {
+    return {selectedAddActions: this.data.previewActions.filter((action, index) =>
+      action.action === 'ADD' && this.selectedAddIndexes.has(index))};
+  }
+
+  selectAllAdds(): void {
+    this.data.previewActions.forEach((action, index) => {
+      if (action.action === 'ADD') this.selectedAddIndexes.add(index);
+    });
+  }
+
+  clearAdds(): void {
+    this.selectedAddIndexes.clear();
+  }
+
+  setAddSelected(index: number, selected: boolean): void {
+    if (selected) this.selectedAddIndexes.add(index);
+    else this.selectedAddIndexes.delete(index);
+  }
 
   skippedIdentity(workout: SkippedSyncWorkout): string {
     return describeSkippedIdentity(workout);
@@ -341,6 +398,26 @@ export class SyncPreviewDialogComponent {
 
   get sourceTitle(): string {
     return Platform.getTitle(this.data.sourcePlatform) ?? 'source';
+  }
+
+  get copyOnceSearchDescription(): string {
+    if (this.data.sourcePlatform === 'TRAINING_PEAKS' && this.data.targetPlatform === 'INTERVALS') {
+      const lookback = this.data.copyOnceLookbackDays ?? 90;
+      const lookahead = this.data.copyOnceLookaheadDays ?? 90;
+      return `The external-ID duplicate check searches ${lookback} days before and ${lookahead} days after the selected range.`;
+    }
+    return 'The destination is searched 14 days before and after the selected range.';
+  }
+
+  get isTrainingPeaksToIntervalsCopyOnce(): boolean {
+    return this.data.trainerRoadSyncMode === 'COPY_ONCE' &&
+      this.data.sourcePlatform === 'TRAINING_PEAKS' && this.data.targetPlatform === 'INTERVALS';
+  }
+
+  get dateChangedCount(): number {
+    return (this.data.matchedWorkouts ?? []).filter(workout =>
+      workout.targetDate != null && workout.targetDate !== workout.date,
+    ).length;
   }
 
   syncIdentity(workout: {sourcePlatform?: string | null, sourceId?: string | null, trainerRoadId?: string | null}): string {
