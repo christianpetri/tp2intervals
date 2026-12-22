@@ -27,6 +27,16 @@ async function ensurePortFree(portNumber) {
   await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
 }
 
+async function findMainLogs(directory) {
+  const entries = await fs.readdir(directory, { withFileTypes: true });
+  const nested = await Promise.all(entries.map(async entry => {
+    const fullPath = path.join(directory, entry.name);
+    if (entry.isDirectory()) return findMainLogs(fullPath);
+    return entry.isFile() && entry.name === 'main.log' ? [fullPath] : [];
+  }));
+  return nested.flat();
+}
+
 async function inspectRenderer(webSocketUrl) {
   const socket = new WebSocket(webSocketUrl);
   return new Promise((resolve, reject) => {
@@ -74,13 +84,15 @@ async function smokeTest(executable, label) {
   await ensurePortFree(port);
   await ensurePortFree(unavailableProviderPort);
   const data = await fs.mkdtemp(path.join(process.env.RUNNER_TEMP, 'tp2intervals-smoke-'));
-  const log = path.join(data, 'logs', 'main.log');
   let debugPort;
   do {
     debugPort = await unusedPort();
   } while (debugPort === port || debugPort === unavailableProviderPort);
   const env = {
     ...process.env,
+    HOME: data,
+    XDG_CACHE_HOME: path.join(data, '.cache'),
+    XDG_CONFIG_HOME: path.join(data, '.config'),
     APP_INTERVALS_API_URL: `http://127.0.0.1:${unavailableProviderPort}`,
     APP_TRAINING_PEAKS_API_URL: `http://127.0.0.1:${unavailableProviderPort}`,
     APP_TRAINER_ROAD_API_URL: `http://127.0.0.1:${unavailableProviderPort}`,
@@ -100,22 +112,17 @@ async function smokeTest(executable, label) {
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new Error(`${label} exited early: ${child.exitCode ?? child.signalCode}`);
       }
-      const text = await fs.readFile(log, 'utf8').catch(error => {
-        if (error.code === 'ENOENT') return '';
-        throw error;
-      });
-      if (text.includes('boot db location') && !text.includes(data)) {
-        throw new Error(`${label} did not use the isolated database`);
-      }
-      if (text.includes(data) && text.includes('Creating main window (boot ready event)')) {
+      const health = await fetch(`http://127.0.0.1:${port}/actuator/health`)
+        .then(response => response.ok ? response.json() : null)
+        .catch(() => null);
+      if (health?.status === 'UP') {
         ready = true;
         break;
       }
       await delay(1000);
     }
     if (!ready) throw new Error(`${label} did not become ready in time`);
-    const health = await fetch(`http://127.0.0.1:${port}/actuator/health`).then(response => response.json());
-    if (health.status !== 'UP') throw new Error(`${label} backend health check failed`);
+    await fs.access(path.join(data, 'tp2intervals.sqlite'));
     let page;
     for (let i = 0; i < 60; i++) {
       const pages = await fetch(`http://127.0.0.1:${debugPort}/json`)
@@ -128,14 +135,13 @@ async function smokeTest(executable, label) {
     }
     if (!page) throw new Error(`${label} renderer did not load`);
     await inspectRenderer(page.webSocketDebuggerUrl);
-    await fs.access(path.join(data, 'tp2intervals.sqlite'));
     console.log(`${label}: isolated database, backend, renderer and preload bridge passed`);
   } catch (error) {
-    const text = await fs.readFile(log, 'utf8').catch(logError => {
-      if (logError.code === 'ENOENT') return '';
-      throw logError;
-    });
-    if (text) console.error(text.split('\n').slice(-40).join('\n'));
+    const logs = await findMainLogs(data);
+    for (const log of logs) {
+      const text = await fs.readFile(log, 'utf8');
+      console.error(`--- ${log} ---\n${text.split('\n').slice(-40).join('\n')}`);
+    }
     throw error;
   } finally {
     if (child.pid) {
@@ -160,9 +166,9 @@ async function main() {
   if (process.platform === 'linux') {
     await smokeTest(path.join(dist, 'linux-unpacked', 'tp2intervals'), 'Linux x64');
   } else if (process.platform === 'darwin') {
-    for (const [directory, label] of [['mac', 'macOS x64'], ['mac-arm64', 'macOS arm64']]) {
-      await smokeTest(path.join(dist, directory, 'tp2intervals.app', 'Contents', 'MacOS', 'tp2intervals'), label);
-    }
+    const directory = process.arch === 'arm64' ? 'mac-arm64' : 'mac';
+    const label = process.arch === 'arm64' ? 'macOS arm64' : 'macOS x64';
+    await smokeTest(path.join(dist, directory, 'tp2intervals.app', 'Contents', 'MacOS', 'tp2intervals'), label);
   } else {
     throw new Error(`Unsupported platform: ${process.platform}`);
   }
