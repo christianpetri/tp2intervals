@@ -63,7 +63,7 @@ jobs:
         run: xvfb-run -a node electron/scripts/smoke-test-posix.cjs
 
       - name: Smoke test macOS executables
-        if: ${{ inputs.dry-run == true && inputs.os == 'macos-latest' }}
+        if: ${{ inputs.dry-run == true && (inputs.os == 'macos-latest' || inputs.os == 'macos-26-intel') }}
         run: node electron/scripts/smoke-test-posix.cjs
 
       - name: Publish electron

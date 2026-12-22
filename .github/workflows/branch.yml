@@ -51,6 +51,7 @@ jobs:
         environment:
           - os: ubuntu-latest
           - os: macos-latest
+          - os: macos-26-intel
           - os: windows-latest
 
     uses: ./.github/workflows/workflow-electron.yml
