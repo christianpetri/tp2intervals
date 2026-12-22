@@ -58,6 +58,14 @@ jobs:
         shell: pwsh
         run: ./electron/scripts/smoke-test-windows.ps1
 
+      - name: Smoke test Linux executable
+        if: ${{ inputs.dry-run == true && inputs.os == 'ubuntu-latest' }}
+        run: xvfb-run -a node electron/scripts/smoke-test-posix.cjs
+
+      - name: Smoke test macOS executables
+        if: ${{ inputs.dry-run == true && inputs.os == 'macos-latest' }}
+        run: node electron/scripts/smoke-test-posix.cjs
+
       - name: Publish electron
         if: ${{ inputs.dry-run == false }}
         env:
