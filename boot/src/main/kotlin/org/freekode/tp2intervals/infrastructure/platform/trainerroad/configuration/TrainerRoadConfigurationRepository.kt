@@ -58,13 +58,19 @@ class TrainerRoadConfigurationRepository(
         if (authCookie.isBlank()) {
             throw PlatformException(Platform.TRAINER_ROAD, "Access to the platform is not configured")
         }
-        val member = trainerRoadValidationApiClient.getMember(authCookie)
-            ?: throw PlatformException(Platform.TRAINER_ROAD, "Access Denied")
+        val response = trainerRoadValidationApiClient.getMemberForConnectionTest(authCookie)
+        TrainerRoadConnectionDiagnostics.logResponse(
+            response.statusCode.value(),
+            response.headers.headerSet().associate { it.key to it.value },
+        )
+        val member =
+            response.body ?: throw PlatformException(Platform.TRAINER_ROAD, "Access Denied")
         if (member.MemberId == -1L) {
             throw PlatformException(Platform.TRAINER_ROAD, "Access Denied")
         }
-        val username = member.Username?.takeIf { it.isNotBlank() }
-            ?: throw PlatformException(Platform.TRAINER_ROAD, "TrainerRoad did not return a username")
+        val username =
+            member.Username?.takeIf { it.isNotBlank() }
+                ?: throw PlatformException(Platform.TRAINER_ROAD, "TrainerRoad did not return a username")
         return TrainerRoadConnectionTestResponse(member.MemberId, username)
     }
 
@@ -79,7 +85,10 @@ class TrainerRoadConfigurationRepository(
         }
     }
 
-    private fun validateConfiguration(newConfig: Map<String, String?>, ignoreEmpty: Boolean) {
+    private fun validateConfiguration(
+        newConfig: Map<String, String?>,
+        ignoreEmpty: Boolean,
+    ) {
         val config = TrainerRoadConfiguration(newConfig)
         if (!config.canValidate() && ignoreEmpty) {
             return

@@ -3,6 +3,7 @@ package org.freekode.tp2intervals.infrastructure.platform.trainerroad.configurat
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.TrainerRoadMemberDTO
 import org.springframework.cloud.openfeign.FeignClient
 import org.springframework.http.HttpHeaders
+import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestHeader
 
@@ -13,5 +14,12 @@ import org.springframework.web.bind.annotation.RequestHeader
 )
 interface TrainerRoadValidationApiClient {
     @GetMapping("/app/api/member-info")
-    fun getMember(@RequestHeader(HttpHeaders.COOKIE) cookie: String): TrainerRoadMemberDTO?
+    fun getMember(
+        @RequestHeader(HttpHeaders.COOKIE) cookie: String,
+    ): TrainerRoadMemberDTO?
+
+    @GetMapping("/app/api/member-info")
+    fun getMemberForConnectionTest(
+        @RequestHeader(HttpHeaders.COOKIE) cookie: String,
+    ): ResponseEntity<TrainerRoadMemberDTO>
 }
