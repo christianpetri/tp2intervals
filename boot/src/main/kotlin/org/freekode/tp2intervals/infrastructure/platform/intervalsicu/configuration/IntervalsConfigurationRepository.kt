@@ -83,7 +83,8 @@ class IntervalsConfigurationRepository(
         }
         val athlete = validateAthlete(apiKey, athleteId)
         val name = (athlete["name"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
-        return IntervalsConnectionTestResponse(name)
+        val timezone = (athlete["timezone"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        return IntervalsConnectionTestResponse(name, timezone)
     }
 
     private fun isValid(): Boolean {

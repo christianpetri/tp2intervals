@@ -730,6 +730,26 @@ class CopyOnceServiceTest {
     }
 
     @Test
+    fun `TrainingPeaks copy once finds events on window boundaries but not beyond them`() {
+        for (offset in listOf(-91L, -90L, 90L, 91L)) {
+            val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+            val target = FakeRepository(Platform.INTERVALS, "icu")
+            source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+            target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(date = date.plusDays(offset)))
+            val preview = CopyOnceService(listOf(source, target), jdbc)
+                .preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
+
+            if (offset in -90L..90L) {
+                assertEquals(0, preview.copied, "offset $offset")
+                assertEquals(1, preview.alreadySynced, "offset $offset")
+            } else {
+                assertEquals(1, preview.copied, "offset $offset")
+                assertEquals(0, preview.alreadySynced, "offset $offset")
+            }
+        }
+    }
+
+    @Test
     fun `known destination moved within the expanded search is matched by external ID`() {
         for (targetDate in listOf(date.minusDays(15), date.plusDays(15))) {
             val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")

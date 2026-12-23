@@ -36,6 +36,7 @@ describe('ConfigurationComponent', () => {
     form.patchValue({
       'trainer-road.auth-cookie': 'SharedTrainerRoadAuth=test',
       'training-peaks.auth-cookie': 'Production_tpAuth=test',
+      'generic.scheduler-timezone': 'Europe/Zurich',
     });
     fixture.detectChanges();
     const save = fixture.nativeElement.querySelector('button[type="submit"]') as HTMLButtonElement;
@@ -43,6 +44,7 @@ describe('ConfigurationComponent', () => {
     save.click();
     expect(client.updateConfig.calls.mostRecent().args[0].config['intervals.api-key']).toBeNull();
     expect(client.updateConfig.calls.mostRecent().args[0].config['intervals.athlete-id']).toBeNull();
+    expect(client.updateConfig.calls.mostRecent().args[0].config['generic.scheduler-timezone']).toBe('Europe/Zurich');
 
     form.controls['intervals.api-key'].setValue('key');
     fixture.detectChanges();
@@ -61,7 +63,7 @@ describe('ConfigurationComponent', () => {
       testIntervalsConnection: jasmine.createSpy().and.returnValues(
         pending,
         throwError(() => ({error: {message: 'Access denied'}})),
-        of({name: 'Example Athlete'}),
+        of({name: 'Example Athlete', timezone: 'Europe/Zurich'}),
         of({name: null}),
       ),
       updateConfig: jasmine.createSpy(),
@@ -89,7 +91,7 @@ describe('ConfigurationComponent', () => {
     expect(component.intervalsTestResult).toBe('Access denied');
     expect(component.intervalsTestSucceeded).toBeFalse();
     component.testIntervalsConnection();
-    expect(component.intervalsTestResult).toBe('Connection verified — Intervals.icu account: Example Athlete.');
+    expect(component.intervalsTestResult).toBe('Connection verified — Intervals.icu account: Example Athlete. Athlete timezone: Europe/Zurich.');
     expect(component.intervalsTestSucceeded).toBeTrue();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.test-connection-result').textContent)

@@ -49,7 +49,8 @@ data class CopyOnceSchedulePreview(
 class WorkoutScheduledJob(
     private val workoutService: WorkoutService,
     private val scheduleRequestRepository: ScheduleRequestRepository,
-    private val objectMapper: ObjectMapper
+    private val objectMapper: ObjectMapper,
+    private val schedulerTimeZone: SchedulerTimeZone? = null,
 ) {
     private val log = LoggerFactory.getLogger(this.javaClass)
     private data class Approval(
@@ -185,7 +186,9 @@ class WorkoutScheduledJob(
                     else if (scheduled.trainerRoadSyncMode == TrainerRoadSyncMode.COPY_ONCE) {
                         workoutService.executeScheduledCopyOnce(scheduled)
                     } else {
-                        workoutService.copyWorkoutsC2C(scheduled.forToday())
+                        val zone = schedulerTimeZone?.resolve(scheduled)
+                        val date = if (zone != null) LocalDate.now(zone) else LocalDate.now()
+                        workoutService.copyWorkoutsC2C(scheduled.forToday(date))
                     }
                 }
                 if (response == null) continue

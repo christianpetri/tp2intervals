@@ -6,6 +6,7 @@ import org.freekode.tp2intervals.app.workout.schedule.C2CTodayScheduledRequest
 import org.freekode.tp2intervals.app.workout.schedule.WorkoutScheduledJob
 import org.freekode.tp2intervals.app.workout.schedule.ScheduledSyncResult
 import org.freekode.tp2intervals.app.workout.schedule.ScheduledSyncFailureReason
+import org.freekode.tp2intervals.app.workout.schedule.SchedulerTimeZone
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.domain.Platform
@@ -27,6 +28,7 @@ import org.mockito.ArgumentMatchers.anyInt
 import org.mockito.ArgumentMatchers.anyLong
 import com.fasterxml.jackson.databind.JsonMappingException
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -48,6 +50,30 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
 
     @Autowired
     lateinit var scheduleRequestRepository: ScheduleRequestRepository
+
+    @Test
+    fun `scheduled job uses resolved timezone for its calendar date`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val zoneResolver = mock(SchedulerTimeZone::class.java)
+        val zone = ZoneId.of("Pacific/Kiritimati")
+        val request = C2CTodayScheduledRequest(
+            listOf(TrainingType.BIKE), true, Platform.TRAINER_ROAD, Platform.TRAINING_PEAKS, intervalMinutes = 60,
+        )
+        `when`(zoneResolver.resolve(request, false)).thenReturn(zone)
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
+        val today = LocalDate.now(zone)
+        val calendarRequest = request.forToday(today)
+        `when`(service.copyWorkoutsC2C(calendarRequest)).thenReturn(
+            CopyWorkoutsResponse(0, 0, today, today, ExternalData.empty())
+        )
+
+        WorkoutScheduledJob(service, repository, mapper, zoneResolver).job()
+
+        verify(service).copyWorkoutsC2C(calendarRequest)
+    }
 
     @Test
     fun `scheduled result is stored without recreating a deleted job`() {

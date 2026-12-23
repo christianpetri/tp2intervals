@@ -73,6 +73,13 @@ clear matching TrainingPeaks ID. A raw ID could belong to another integration.
 
 ## Recurring jobs
 
+Scheduled jobs use the timezone in Configuration under General when set (for
+example, `Europe/Zurich`, including daylight-saving changes). With the field
+blank, jobs involving Intervals.icu detect its athlete timezone. Other jobs use
+the server timezone. If detection fails, regular jobs log a warning and use the
+server timezone; Copy once jobs fail instead. Changing the timezone can change
+which calendar date is synced near midnight.
+
 Automatically schedule workouts for today at a per-job interval: 3 minutes, 1 hour,
 or a custom interval in whole hours and minutes, from 3 minutes to 24 hours. New TrainingPeaks ↔ Intervals.icu jobs
 default to 60 minutes; TrainerRoad jobs default to 3 minutes. Existing jobs without an interval
@@ -154,8 +161,9 @@ including scheduled jobs, can still alter workouts or recreate missing ones.
 
 ### Scheduled copy once
 
-To schedule Copy once, preview and confirm today's job first. Each run uses the current day in the
-Intervals.icu athlete's timezone and rechecks the calendars. Uncertain writes are skipped for review.
+To schedule Copy once, preview and confirm today's job first. Each run uses the configured timezone,
+or the Intervals.icu athlete's timezone when no override is set, and rechecks the calendars.
+Uncertain writes are skipped for review.
 TrainingPeaks → Intervals.icu may recreate a missing copy if no matching external ID is found;
 in the reverse direction, recorded missing copies are skipped.
 Future runs may copy new workouts automatically. The job is bound to the approved calendar accounts;

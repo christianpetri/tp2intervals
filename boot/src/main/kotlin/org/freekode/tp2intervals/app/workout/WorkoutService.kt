@@ -14,6 +14,7 @@ import org.freekode.tp2intervals.rest.workout.DeleteWorkoutRequestDTO
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.infrastructure.TrainerRoadOccurrenceConflictException
 import org.freekode.tp2intervals.app.workout.schedule.C2CTodayScheduledRequest
+import org.freekode.tp2intervals.app.workout.schedule.SchedulerTimeZone
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.LocalDate
@@ -25,6 +26,7 @@ class WorkoutService(
     planRepositories: List<LibraryContainerRepository>,
     private val copyOnceService: CopyOnceService? = null,
     private val configurationService: ConfigurationService? = null,
+    private val schedulerTimeZone: SchedulerTimeZone? = null,
 ) {
     private val log = LoggerFactory.getLogger(this.javaClass)
     private val workoutRepositoryMap = workoutRepositories.associateBy { it.platform() }
@@ -212,7 +214,7 @@ class WorkoutService(
 
     fun previewScheduledCopyOnce(request: C2CTodayScheduledRequest): CopyOnceService.ScheduledPreview {
         val service = requireNotNull(copyOnceService)
-        val day = service.scheduledDay()
+        val day = service.scheduledDay(schedulerTimeZone?.resolve(request, requireIntervals = true))
         val calendarRequest = request.forToday(day.date)
         validateCalendarRequest(calendarRequest)
         return service.previewScheduled(calendarRequest, day.timezone, copyOnceWindowSettings())
@@ -224,7 +226,7 @@ class WorkoutService(
     fun executeScheduledCopyOnce(request: C2CTodayScheduledRequest): CopyWorkoutsResponse =
         synchronized(calendarLock) {
             val service = requireNotNull(copyOnceService)
-            val day = service.scheduledDay()
+            val day = service.scheduledDay(schedulerTimeZone?.resolve(request, requireIntervals = true))
             val calendarRequest = request.forToday(day.date)
             validateCalendarRequest(calendarRequest)
             val settings = copyOnceWindowSettings()

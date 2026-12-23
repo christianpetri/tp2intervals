@@ -4,6 +4,7 @@ import org.freekode.tp2intervals.domain.config.AppConfigurationRepository
 import org.freekode.tp2intervals.domain.config.DebugModeService
 import org.freekode.tp2intervals.domain.config.PlatformConfigurationRepository
 import org.freekode.tp2intervals.domain.config.UpdateConfigurationRequest
+import org.freekode.tp2intervals.app.workout.schedule.SchedulerTimeZone
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -22,6 +23,13 @@ class CopyOnceConfigurationTest {
         appConfigurationRepository,
         debugModeService,
     )
+
+    @Test
+    fun `rejects invalid scheduler timezone before persisting any settings`() {
+        val request = UpdateConfigurationRequest(mapOf(SchedulerTimeZone.KEY to "Not/AZone", "generic.other" to "value"))
+        assertTrue(configurationService.updateConfiguration(request).single().contains("timezone"))
+        verifyNoInteractions(appConfigurationRepository)
+    }
 
     @Test
     fun `should return 90 day defaults when settings have not been saved`() {

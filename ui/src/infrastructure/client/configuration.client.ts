@@ -39,8 +39,8 @@ export class ConfigurationClient {
     )
   }
 
-  testIntervalsConnection(apiKey: string, athleteId: string): Observable<{ name: string | null }> {
-    return this.httpClient.post<{ name: string | null }>(`/api/configuration/intervals/test`, {apiKey, athleteId})
+  testIntervalsConnection(apiKey: string, athleteId: string): Observable<{ name: string | null, timezone?: string }> {
+    return this.httpClient.post<{ name: string | null, timezone?: string }>(`/api/configuration/intervals/test`, {apiKey, athleteId})
   }
 
   testTrainerRoadConnection(authCookie: string): Observable<{ memberId: number, username: string }> {

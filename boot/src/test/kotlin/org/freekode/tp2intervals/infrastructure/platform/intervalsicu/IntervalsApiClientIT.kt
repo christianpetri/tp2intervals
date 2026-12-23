@@ -199,6 +199,144 @@ class IntervalsApiClientIT {
     }
 
     @Test
+    fun `repeated copy once runs do not duplicate an edited moved workout with rounded duration`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val tpBase = "/fitness/v6/athletes/123/workouts"
+        val original = """{"workoutId":945678,"workoutDay":"2026-11-23T00:00:00","workoutTypeValueId":2,"title":"Workout","description":"Original","totalTimePlanned":1.9861111111,"completed":null,"totalTime":null,"startTime":null,"startTimePlanned":null,"distance":null,"tssActual":null,"calories":null,"powerAverage":null}"""
+        val editedEvent = """[{"id":945679,"name":"Workout","description":"User edited this description","start_date_local":"2026-11-24T00:00:00","category":"WORKOUT","type":"Ride","moving_time":7140,"external_id":"tp2i:v1:tp:945678"}]"""
+        wireMock.stubFor(get(urlEqualTo("/users/v3/token"))
+            .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
+        wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
+            .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[$original]")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/945678")).willReturn(okJson(original)))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("repeated-copy")
+            .whenScenarioStateIs("Started").willReturn(okJson("[]")))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("repeated-copy")
+            .whenScenarioStateIs("Created").willReturn(okJson(editedEvent)))
+        wireMock.stubFor(post(urlEqualTo(collection)).inScenario("repeated-copy")
+            .whenScenarioStateIs("Started").willSetStateTo("Created").willReturn(okJson("""{"id":945679}""")))
+        val day = LocalDate.of(2026, 11, 23)
+        val request = CopyFromCalendarToCalendarRequest(
+            day, day, listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+        )
+
+        val firstPreview = workoutService.previewTrainerRoadSync(request)
+        assertEquals(1, firstPreview.copied)
+        workoutService.copyWorkoutsC2C(request.copy(expectedActions = firstPreview.previewActions))
+
+        repeat(25) {
+            val preview = workoutService.previewTrainerRoadSync(request)
+            assertEquals(0, preview.copied)
+            assertEquals(1, preview.alreadySynced)
+            assertEquals(day.plusDays(1), preview.matchedWorkouts.single().targetDate)
+            workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+        }
+
+        wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
+        wireMock.verify(postRequestedFor(urlEqualTo(collection))
+            .withRequestBody(matchingJsonPath("$.external_id", equalTo("tp2i:v1:tp:945678"))))
+        wireMock.verify(0, putRequestedFor(urlEqualTo("$collection/945679")))
+        wireMock.verify(0, putRequestedFor(urlEqualTo("$tpBase/945678")))
+    }
+
+    @Test
+    fun `copy once creates another event when a legacy description marker has no external ID`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val tpBase = "/fitness/v6/athletes/123/workouts"
+        val original = """{"workoutId":945680,"workoutDay":"2026-11-23T00:00:00","workoutTypeValueId":2,"title":"Workout","description":"Original","completed":null,"totalTime":null,"startTime":null,"startTimePlanned":null,"distance":null,"tssActual":null,"calories":null,"powerAverage":null}"""
+        val legacyEvent = """{"id":945681,"name":"Workout","description":"Original\n//////////\ntrainingPeaksId=945680","start_date_local":"2026-11-23T00:00:00","category":"WORKOUT","type":"Ride","external_id":null}"""
+        val newEvent = """{"id":945682,"name":"Workout","description":"Original","start_date_local":"2026-11-23T00:00:00","category":"WORKOUT","type":"Ride","external_id":"tp2i:v1:tp:945680"}"""
+        wireMock.stubFor(get(urlEqualTo("/users/v3/token"))
+            .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
+        wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
+            .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[$original]")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/945680")).willReturn(okJson(original)))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("legacy-copy")
+            .whenScenarioStateIs("Started").willReturn(okJson("[$legacyEvent]")))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).inScenario("legacy-copy")
+            .whenScenarioStateIs("Created").willReturn(okJson("[$legacyEvent,$newEvent]")))
+        wireMock.stubFor(post(urlEqualTo(collection)).inScenario("legacy-copy")
+            .whenScenarioStateIs("Started").willSetStateTo("Created").willReturn(okJson("""{"id":945682}""")))
+        val day = LocalDate.of(2026, 11, 23)
+        val request = CopyFromCalendarToCalendarRequest(
+            day, day, listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+        )
+
+        val preview = workoutService.previewTrainerRoadSync(request)
+        assertEquals(1, preview.copied)
+        assertEquals(0, preview.alreadySynced)
+        workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+        assertEquals(1, workoutService.previewTrainerRoadSync(request).alreadySynced)
+
+        wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
+        wireMock.verify(postRequestedFor(urlEqualTo(collection))
+            .withRequestBody(matchingJsonPath("$.external_id", equalTo("tp2i:v1:tp:945680"))))
+        wireMock.verify(0, putRequestedFor(urlEqualTo("$collection/945681")))
+    }
+
+    @Test
+    fun `copy once can duplicate a confirmed event that is not returned by the event list`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val tpBase = "/fitness/v6/athletes/123/workouts"
+        val original = """{"workoutId":945690,"workoutDay":"2026-11-23T00:00:00","workoutTypeValueId":2,"title":"Workout","description":"Original","completed":null,"totalTime":null,"startTime":null,"startTimePlanned":null,"distance":null,"tssActual":null,"calories":null,"powerAverage":null}"""
+        wireMock.stubFor(get(urlEqualTo("/users/v3/token"))
+            .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
+        wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
+            .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[$original]")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/945690")).willReturn(okJson(original)))
+        wireMock.stubFor(get(urlPathEqualTo(collection)).willReturn(okJson("[]")))
+        wireMock.stubFor(post(urlEqualTo(collection)).inScenario("invisible-copy")
+            .whenScenarioStateIs("Started").willSetStateTo("Created").willReturn(okJson("""{"id":945691}""")))
+        wireMock.stubFor(post(urlEqualTo(collection)).inScenario("invisible-copy")
+            .whenScenarioStateIs("Created").willReturn(okJson("""{"id":945692}""")))
+        val day = LocalDate.of(2026, 11, 23)
+        val request = CopyFromCalendarToCalendarRequest(
+            day, day, listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+        )
+
+        repeat(2) {
+            val preview = workoutService.previewTrainerRoadSync(request)
+            assertEquals(1, preview.copied)
+            workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+        }
+
+        wireMock.verify(2, postRequestedFor(urlEqualTo(collection))
+            .withRequestBody(matchingJsonPath("$.external_id", equalTo("tp2i:v1:tp:945690"))))
+    }
+
+    @Test
+    fun `copy once rejects failed Intervals event list responses without creating workouts`() {
+        val collection = "/api/v1/athlete/i112233/events"
+        val tpBase = "/fitness/v6/athletes/123/workouts"
+        val original = """{"workoutId":945693,"workoutDay":"2026-11-23T00:00:00","workoutTypeValueId":2,"title":"Workout","description":"Original","completed":null,"totalTime":null,"startTime":null,"startTimePlanned":null,"distance":null,"tssActual":null,"calories":null,"powerAverage":null}"""
+        wireMock.stubFor(get(urlEqualTo("/users/v3/token"))
+            .willReturn(okJson("""{"token":{"access_token":"test-token"}}""")))
+        wireMock.stubFor(get(urlEqualTo("/users/v3/user"))
+            .willReturn(okJson("""{"user":{"userId":123},"accountStatus":{"isAthlete":true,"isPremium":false}}""")))
+        wireMock.stubFor(get(urlEqualTo("$tpBase/2026-11-23/2026-11-23")).willReturn(okJson("[$original]")))
+        val day = LocalDate.of(2026, 11, 23)
+        val request = CopyFromCalendarToCalendarRequest(
+            day, day, listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
+            trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+        )
+
+        for (status in listOf(429, 500)) {
+            wireMock.stubFor(get(urlPathEqualTo(collection)).atPriority(1).willReturn(aResponse().withStatus(status)))
+            assertThrows(PlatformException::class.java, { workoutService.previewTrainerRoadSync(request) }, "HTTP $status")
+            wireMock.verify(0, postRequestedFor(urlEqualTo(collection)))
+        }
+        wireMock.stubFor(get(urlPathEqualTo(collection)).atPriority(1).willReturn(notFound()))
+        assertThrows(RuntimeException::class.java) { workoutService.previewTrainerRoadSync(request) }
+        wireMock.verify(0, postRequestedFor(urlEqualTo(collection)))
+    }
+
+    @Test
     fun `copy once from Intervals keeps Intervals source read only without marker permission`() {
         val collection = "/api/v1/athlete/i112233/events"
         val tpBase = "/fitness/v6/athletes/123/workouts"

@@ -57,6 +57,7 @@ export class ConfigurationComponent implements OnInit {
     'trainer-road.remove-html-tags': [null, Validators.required],
     'general.debug-mode': [null, Validators.required],
     'general.developer-debug-mode': [false],
+    'generic.scheduler-timezone': [''],
   }, {validators: intervalsCredentialsValidator});
 
   inProgress = false;
@@ -112,6 +113,7 @@ export class ConfigurationComponent implements OnInit {
         this.intervalsTestResult = response?.name
           ? `Connection verified — Intervals.icu account: ${response.name}.`
           : 'Connection verified.';
+        if (response?.timezone) this.intervalsTestResult += ` Athlete timezone: ${response.timezone}.`;
       },
       error: (error) => {
         if (requestId !== this.intervalsTestRequestId) return;
