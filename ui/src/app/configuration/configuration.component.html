@@ -176,6 +176,15 @@
   <section class="config-section" aria-labelledby="general-heading">
     <h2 id="general-heading">General</h2>
 
+    <mat-form-field class="full-width">
+      <mat-label>Scheduled sync timezone (optional)</mat-label>
+      <input matInput formControlName="generic.scheduler-timezone" placeholder="Europe/Zurich" spellcheck="false">
+    </mat-form-field>
+    <p>Enter an IANA timezone to override automatic detection. Leave blank to use the Intervals.icu athlete timezone
+      for jobs involving Intervals.icu; other jobs use the server timezone. If detection fails, regular jobs use
+      the server timezone and log a warning; Copy once jobs fail instead. Use Test connection above to see the
+      timezone reported by Intervals.icu.</p>
+
     <div class="debug-option" [class.debug-option-selected]="formGroup.controls['general.debug-mode'].value">
       <mat-checkbox formControlName="general.debug-mode" aria-label="Debug mode" aria-describedby="debug-mode-help">
         <span class="debug-title">Debug mode</span>

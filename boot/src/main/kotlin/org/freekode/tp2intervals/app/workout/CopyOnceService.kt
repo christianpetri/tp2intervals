@@ -142,8 +142,8 @@ class CopyOnceService(
             Int::class.java, source.name, sourceAccount, target.name, targetAccount,
         ))
 
-    fun scheduledDay(): ScheduledDay {
-        val zone = repositories.getValue(Platform.INTERVALS).calendarTimeZone()
+    fun scheduledDay(overrideZone: ZoneId? = null): ScheduledDay {
+        val zone = overrideZone ?: repositories.getValue(Platform.INTERVALS).calendarTimeZone()
         return ScheduledDay(LocalDate.now(zone), zone.id)
     }
 

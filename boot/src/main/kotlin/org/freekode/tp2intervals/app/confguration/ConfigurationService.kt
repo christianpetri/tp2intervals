@@ -8,6 +8,7 @@ import org.freekode.tp2intervals.domain.config.PlatformConfigurationRepository
 import org.freekode.tp2intervals.domain.config.PlatformInfo
 import org.freekode.tp2intervals.domain.config.PlatformInfoRepository
 import org.freekode.tp2intervals.domain.config.UpdateConfigurationRequest
+import org.freekode.tp2intervals.app.workout.schedule.SchedulerTimeZone
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configuration.IntervalsConfigurationRepository
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configuration.IntervalsConnectionTestResponse
@@ -17,6 +18,7 @@ import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.configura
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.configuration.TrainingPeaksConnectionTestResponse
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.time.ZoneId
 
 data class CopyOnceWindowSettings(
     val lookbackDays: Int = 90,
@@ -74,6 +76,10 @@ class ConfigurationService(
     }
 
     fun updateConfiguration(request: UpdateConfigurationRequest): List<String> {
+        val timezone = request.configMap[SchedulerTimeZone.KEY]?.trim()
+        if (!timezone.isNullOrEmpty() && timezone !in ZoneId.getAvailableZoneIds()) {
+            return listOf("Scheduler timezone must be a valid IANA timezone, for example Europe/Zurich")
+        }
         val copyOnceSettings = request.configMap.filterKeys { it in copyOnceSettingDefaults }
         val copyOnceSettingErrors = copyOnceSettings.mapNotNull { (key, value) ->
             validateCopyOnceSetting(key, value)

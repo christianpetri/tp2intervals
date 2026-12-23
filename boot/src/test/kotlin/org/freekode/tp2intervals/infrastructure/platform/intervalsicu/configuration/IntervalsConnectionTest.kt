@@ -43,10 +43,10 @@ class IntervalsConnectionTest {
     fun `tests supplied credentials without saving or changing caches`() {
         val authorization = Auth.getAuthorizationHeader("test-key")
         `when`(client.getAthlete("i123", authorization)).thenReturn(
-            mapOf("id" to "i123", "name" to "  Example Athlete  ", "email" to "private@example.test")
+            mapOf("id" to "i123", "name" to "  Example Athlete  ", "timezone" to "Europe/Zurich", "email" to "private@example.test")
         )
 
-        assertEquals(IntervalsConnectionTestResponse("Example Athlete"), repository.testConnection("test-key", "i123"))
+        assertEquals(IntervalsConnectionTestResponse("Example Athlete", "Europe/Zurich"), repository.testConnection("test-key", "i123"))
 
         verify(client).getAthlete("i123", authorization)
         verifyNoInteractions(configuration, cache)

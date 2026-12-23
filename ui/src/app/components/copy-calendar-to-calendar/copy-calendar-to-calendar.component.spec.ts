@@ -677,6 +677,7 @@ describe('Mirror confirmation', () => {
     fixture.componentInstance.directions = [{title: 'TrainingPeaks to Intervals', value: Platform.DIRECTION_TP_INT}];
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('A calendar account changed. Delete and recreate this job after a new preview.');
+    expect(fixture.nativeElement.textContent).toContain("Calendar day: Configured timezone, or Intervals.icu athlete's timezone when unset");
     fixture.destroy();
   });
 

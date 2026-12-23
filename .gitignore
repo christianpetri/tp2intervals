@@ -1,7 +1,6 @@
 *.sqlite
 *.sqlite-*
 *.log*
-boot/src/main/resources/static/
 node_modules
 .playwright-mcp/
 /tmp/
@@ -10,3 +9,4 @@ node_modules
 .vscode
 /.local/handoffs/
 /boot/src/main/resources/static/
+/electron/dist-validation*/

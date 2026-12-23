@@ -301,12 +301,12 @@
       Jobs continue until deleted, including across restarts. The first run occurs on the next scheduler check; later runs may be delayed by other jobs.
     </p>
     <p class="sync-hint" *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && isCopyOnceSettingsVisible()">
-      Preview today before creating the job. Each later run checks the current day in the Intervals.icu athlete's timezone. A missing copy may be created again; uncertain writes are skipped for review.
+      Preview today before creating the job. Each later run checks the current day in the configured timezone, or the Intervals.icu athlete's timezone when unset. A missing copy may be created again; uncertain writes are skipped for review.
       The one-time sync range does not apply. Tracking codes and move notes are manual only. Jobs continue until deleted, including across restarts.
       The external-ID lookup uses the configured lookback/lookahead (90 days each by default, configurable from 1 to 365); workouts outside this window may be copied again.
     </p>
     <p class="sync-hint" *ngIf="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' && !isCopyOnceSettingsVisible()">
-      Preview today before creating the job. Each later run checks the current day in the Intervals.icu athlete's timezone and skips missing or uncertain copies.
+      Preview today before creating the job. Each later run checks the current day in the configured timezone, or the Intervals.icu athlete's timezone when unset, and skips missing or uncertain copies.
       The one-time sync range does not apply. Tracking codes and move notes are manual only. Jobs continue until deleted, including across restarts.
       The destination is searched 14 days before and after today. Unrecorded copies beyond that search may be duplicated.
     </p>
@@ -372,7 +372,7 @@
               <div>Sync behaviour: Add missing workouts</div>
             } @else if (request.request.trainerRoadSyncMode === 'COPY_ONCE') {
               <div>Sync behaviour: Copy once</div>
-              <div>Calendar day: Intervals.icu athlete's timezone</div>
+              <div>Calendar day: Configured timezone, or Intervals.icu athlete's timezone when unset</div>
               <div>Tracking codes and move notes: Manual only</div>
             } @else if (request.request.trainerRoadSyncMode === 'MIRROR') {
               <div>Sync behaviour: Mirror current {{Platform.getTitle(request.request.sourcePlatform)}} calendar</div>
