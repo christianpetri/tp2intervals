@@ -1,9 +1,9 @@
-FROM amazoncorretto:21-alpine@sha256:600e99e39da14b6a909027a924136c423e9334cb7347a8a77d5908bdaa3011b7
+FROM eclipse-temurin:21-jre-jammy@sha256:c49679030e6d840bd2ec87f6f0fe4bef44f788db4b80128c2b09f71563aa1a7f
 
-RUN addgroup -S -g 10001 tp2intervals \
-    && adduser -S -D -H -u 10001 -G tp2intervals tp2intervals \
-    && mkdir /app /data \
-    && chown 10001:10001 /data
+RUN groupadd --system --gid 10001 tp2intervals \
+    && useradd --system --uid 10001 --gid tp2intervals --no-create-home tp2intervals \
+    && install -d -m 0755 /app \
+    && install -d -o 10001 -g 10001 -m 0750 /data
 
 ARG JAR_PATH='boot/build/libs/tp2intervals.jar'
 COPY --chmod=0444 $JAR_PATH /app/app.jar

@@ -25,7 +25,6 @@ jobs:
       artifact-retention-days: 14
 
   docker-image:
-    if: ${{ false }}
     needs:
       - jar
     permissions:
@@ -49,7 +48,7 @@ jobs:
           name: tp2intervals-jar
           path: artifact
       - name: Build test image
-        run: docker build -f .github/docker/Dockerfile.test --build-arg JAR_PATH=artifact/tp2intervals.jar -t tp2intervals-test .
+        run: docker build -f Dockerfile --build-arg JAR_PATH=artifact/tp2intervals.jar -t tp2intervals-test .
       - name: Test startup and database persistence
         run: |
           set -euo pipefail
