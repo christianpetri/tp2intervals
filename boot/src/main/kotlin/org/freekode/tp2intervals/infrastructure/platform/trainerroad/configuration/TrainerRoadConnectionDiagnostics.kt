@@ -5,18 +5,61 @@ import org.slf4j.LoggerFactory
 object TrainerRoadConnectionDiagnostics {
     private val log = LoggerFactory.getLogger(TrainerRoadConnectionDiagnostics::class.java)
     private val safeValue = Regex("[A-Za-z0-9._-]{1,128}")
+    private val mediaType = Regex("[A-Za-z0-9!#\$&^_.+-]{1,64}/[A-Za-z0-9!#\$&^_.+-]{1,64}")
+    private val cacheStatuses = setOf("HIT", "MISS", "EXPIRED", "STALE", "BYPASS", "DYNAMIC", "REVALIDATED", "UPDATING", "NONE", "UNKNOWN")
 
     fun logResponse(
         status: Int,
         headers: Map<String, Collection<String>>,
     ) {
         log.info(
-            "TrainerRoad connection test response: status={} cf-mitigated={} cf-ray={}",
+            "TrainerRoad connection test response: status={} cf-mitigated={} cf-ray={} server={} content-type={} content-length={} cf-cache-status={} retry-after={}",
             status,
             headerValue(headers, "cf-mitigated"),
             headerValue(headers, "cf-ray"),
+            server(headers),
+            contentType(headers),
+            contentLength(headers),
+            cacheStatus(headers),
+            presence(headers, "retry-after"),
         )
     }
+
+    private fun firstValue(
+        headers: Map<String, Collection<String>>,
+        name: String,
+    ): String? =
+        headers.entries
+            .firstOrNull { it.key.equals(name, ignoreCase = true) }
+            ?.value
+            ?.firstOrNull()
+
+    private fun server(headers: Map<String, Collection<String>>): String {
+        val value = firstValue(headers, "server") ?: return "<missing>"
+        return if (value.equals("cloudflare", ignoreCase = true)) "cloudflare" else "<other>"
+    }
+
+    private fun contentType(headers: Map<String, Collection<String>>): String {
+        val value = firstValue(headers, "content-type") ?: return "<missing>"
+        val type = value.substringBefore(';').trim()
+        return if (mediaType.matches(type)) type.lowercase() else "<invalid>"
+    }
+
+    private fun contentLength(headers: Map<String, Collection<String>>): String {
+        val value = firstValue(headers, "content-length") ?: return "<missing>"
+        return if (value.length in 1..19 && value.all { it in '0'..'9' }) value else "<invalid>"
+    }
+
+    private fun cacheStatus(headers: Map<String, Collection<String>>): String {
+        val value = firstValue(headers, "cf-cache-status") ?: return "<missing>"
+        val normalized = value.uppercase()
+        return if (normalized in cacheStatuses) normalized else "<other>"
+    }
+
+    private fun presence(
+        headers: Map<String, Collection<String>>,
+        name: String,
+    ): String = if (headers.keys.any { it.equals(name, ignoreCase = true) }) "<present>" else "<missing>"
 
     private fun headerValue(
         headers: Map<String, Collection<String>>,
