@@ -103,4 +103,50 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
         assertTrue(logs.single().contains("cf-mitigated=<invalid> cf-ray=<invalid>"))
         assertFalse(logs.single().contains("private"))
     }
+
+    @Test
+    fun `logs only selected safe response metadata`() {
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                TrainerRoadConnectionDiagnostics.logResponse(
+                    403,
+                    mapOf(
+                        "SERVER" to listOf("Cloudflare"),
+                        "Content-Type" to listOf("text/html; charset=secret"),
+                        "CONTENT-LENGTH" to listOf("123"),
+                        "Cf-Cache-Status" to listOf("dynamic"),
+                        "Retry-After" to listOf("secret"),
+                        "Set-Cookie" to listOf("secret"),
+                    ),
+                )
+            }
+        assertTrue(
+            logs.single().contains(
+                "server=cloudflare content-type=text/html content-length=123 cf-cache-status=DYNAMIC retry-after=<present>",
+            ),
+        )
+        assertFalse(logs.single().contains("secret"))
+    }
+
+    @Test
+    fun `redacts unexpected metadata and distinguishes missing headers`() {
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                TrainerRoadConnectionDiagnostics.logResponse(
+                    403,
+                    mapOf(
+                        "server" to listOf("private-server"),
+                        "content-type" to listOf("private content"),
+                        "content-length" to listOf("private-length"),
+                        "cf-cache-status" to listOf("private-cache"),
+                    ),
+                )
+            }
+        assertTrue(
+            logs.single().contains(
+                "server=<other> content-type=<invalid> content-length=<invalid> cf-cache-status=<other> retry-after=<missing>",
+            ),
+        )
+        assertFalse(logs.single().contains("private"))
+    }
 }
