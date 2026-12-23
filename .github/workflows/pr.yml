@@ -54,7 +54,8 @@ jobs:
           set -euo pipefail
           wait_for_app() {
             for attempt in $(seq 1 60); do
-              if curl --fail --silent http://127.0.0.1:8080/actuator/health | grep -q '"UP"'; then
+              if health="$(curl --fail --silent http://127.0.0.1:8080/actuator/health)" &&
+                [[ "$health" == *'"UP"'* ]]; then
                 return 0
               fi
               if [ "$(docker inspect -f '{{.State.Running}}' tp2intervals-test)" != true ]; then
@@ -70,7 +71,7 @@ jobs:
             -v tp2intervals-test-data:/data tp2intervals-test
           wait_for_app
           test "$(docker exec tp2intervals-test id -u)" = 10001
-          curl --fail --silent http://127.0.0.1:8080/ | grep -qi '<html'
+          curl --fail --silent http://127.0.0.1:8080/ | grep -i '<html' > /dev/null
           curl --fail --silent -X PUT -H 'Content-Type: application/json' \
             -d '{"config":{"generic.container-smoke-test":"persisted"}}' \
             http://127.0.0.1:8080/api/configuration
