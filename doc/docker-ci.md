@@ -4,8 +4,10 @@ PR and branch workflows build the production
 [Dockerfile](../Dockerfile) for `linux/amd64` and `linux/arm64` in dry-run mode.
 They do not log in, push, or sign images. Release publishing remains disabled
 in the release workflow until explicitly approved. The reusable
-[Docker workflow](../.github/workflows/workflow-docker-image-new.yml) owns the
-multi-architecture build and signing path.
+[Docker workflow](../.github/workflows/workflow-docker-image.yml) owns the
+multi-architecture build and signing path. It labels published images as Linux
+AMD64 and ARM64, verifies both architectures in the pushed manifest, and
+displays the platforms and published tags in the GitHub Actions job summary.
 
 The earlier permission failure was addressed by setting permissions on each
 caller instead of requesting write permissions inside the reusable workflow.
@@ -88,7 +90,8 @@ copy while the application is stopped; switching mounts does not migrate it.
    [branch.yml](../.github/workflows/branch.yml) already runs in dry-run mode;
    the job in [release.yml](../.github/workflows/release.yml) has publishing
    configured but remains disabled. The branch workflow also supports manual
-   dispatch, not just pushes to `main` or `dev`.
+   dispatch, not just pushes to `main` or `dev`. A published run must pass the
+   manifest verification step for both `linux/amd64` and `linux/arm64`.
 
 The PR caller should retain `contents: read` only. Publishing callers need
 `contents: read`, `packages: write`, and `id-token: write` for checkout, GHCR,
