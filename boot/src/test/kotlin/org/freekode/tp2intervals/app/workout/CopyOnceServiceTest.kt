@@ -26,10 +26,12 @@ import org.junit.jupiter.api.io.TempDir
 import org.springframework.jdbc.core.JdbcTemplate
 import org.sqlite.SQLiteDataSource
 import org.mockito.Mockito
+import java.lang.management.ManagementFactory
 import java.nio.file.Path
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -1223,6 +1225,23 @@ class CopyOnceServiceTest {
 
     @Test
     fun `manual and scheduled copy once serialize in both directions and either order`() {
+        fun awaitCalendarLock(blocked: Thread, owner: Thread, method: String) {
+            val threads = ManagementFactory.getThreadMXBean()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+            while (true) {
+                val info = threads.getThreadInfo(blocked.threadId(), 32)
+                if (info != null && info.threadState == Thread.State.BLOCKED &&
+                    info.lockOwnerId == owner.threadId() &&
+                    info.stackTrace.any { it.className == WorkoutService::class.java.name && it.methodName == method }) {
+                    return
+                }
+                if (!blocked.isAlive || System.nanoTime() >= deadline) {
+                    throw AssertionError("Expected $method to wait for the other sync; thread state: $info")
+                }
+                Thread.sleep(10)
+            }
+        }
+
         val today = LocalDate.now(ZoneId.of("Pacific/Honolulu"))
         for ((sourcePlatform, targetPlatform) in listOf(
             Platform.TRAINING_PEAKS to Platform.INTERVALS,
@@ -1244,11 +1263,8 @@ class CopyOnceServiceTest {
                 )
                 val repository = Mockito.mock(ScheduleRequestRepository::class.java)
                 val mapper = ObjectMapperFactory.objectMapper()
-                val jobRead = CountDownLatch(1)
-                Mockito.`when`(repository.findAll()).thenAnswer {
-                    jobRead.countDown()
-                    listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(scheduled)))
-                }
+                val requestJson = mapper.writeValueAsString(scheduled)
+                Mockito.`when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, requestJson)))
                 Mockito.`when`(repository.claimDueAttempt(
                     org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyLong(),
                 )).thenReturn(1)
@@ -1257,26 +1273,41 @@ class CopyOnceServiceTest {
                 val releaseWrite = CountDownLatch(1)
                 target.afterCreate = {
                     writeStarted.countDown()
-                    check(releaseWrite.await(5, TimeUnit.SECONDS))
+                    check(releaseWrite.await(90, TimeUnit.SECONDS))
                 }
                 val executor = Executors.newFixedThreadPool(2)
+                val firstThread = CompletableFuture<Thread>()
+                val waitingThread = CompletableFuture<Thread>()
                 try {
                     if (scheduledFirst) {
-                        val recurring = executor.submit { job.job() }
-                        assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
-                        val copy = executor.submit<CopyWorkoutsResponse> { service.copyWorkoutsC2C(approved) }
+                        val recurring = executor.submit {
+                            firstThread.complete(Thread.currentThread())
+                            job.job()
+                        }
+                        assertTrue(writeStarted.await(30, TimeUnit.SECONDS))
+                        val copy = executor.submit<CopyWorkoutsResponse> {
+                            waitingThread.complete(Thread.currentThread())
+                            service.copyWorkoutsC2C(approved)
+                        }
+                        awaitCalendarLock(waitingThread.get(30, TimeUnit.SECONDS), firstThread.get(30, TimeUnit.SECONDS), "copyWorkoutsC2C")
                         releaseWrite.countDown()
-                        recurring.get(5, TimeUnit.SECONDS)
-                        val error = assertThrows(ExecutionException::class.java) { copy.get(5, TimeUnit.SECONDS) }
+                        recurring.get(30, TimeUnit.SECONDS)
+                        val error = assertThrows(ExecutionException::class.java) { copy.get(30, TimeUnit.SECONDS) }
                         assertTrue(error.cause is PlatformException)
                     } else {
-                        val copy = executor.submit<CopyWorkoutsResponse> { service.copyWorkoutsC2C(approved) }
-                        assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
-                        val recurring = executor.submit { job.job() }
-                        assertTrue(jobRead.await(5, TimeUnit.SECONDS))
+                        val copy = executor.submit<CopyWorkoutsResponse> {
+                            firstThread.complete(Thread.currentThread())
+                            service.copyWorkoutsC2C(approved)
+                        }
+                        assertTrue(writeStarted.await(30, TimeUnit.SECONDS))
+                        val recurring = executor.submit {
+                            waitingThread.complete(Thread.currentThread())
+                            job.job()
+                        }
+                        awaitCalendarLock(waitingThread.get(30, TimeUnit.SECONDS), firstThread.get(30, TimeUnit.SECONDS), "runScheduled")
                         releaseWrite.countDown()
-                        assertEquals(1, copy.get(5, TimeUnit.SECONDS).copied)
-                        recurring.get(5, TimeUnit.SECONDS)
+                        assertEquals(1, copy.get(30, TimeUnit.SECONDS).copied)
+                        recurring.get(30, TimeUnit.SECONDS)
                     }
                     assertEquals(1, target.createCount)
                     val saved = Mockito.mockingDetails(repository).invocations.single { it.method.name == "updateLastResult" }

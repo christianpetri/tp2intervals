@@ -43,7 +43,8 @@ jobs:
           npm run build --prefix ui
 
       - name: Test UI
-        run: npm run test --prefix ui -- --watch=false --browsers=ChromeHeadless
+        working-directory: ui
+        run: ./node_modules/.bin/ng test --watch=false --browsers=ChromeHeadless
 
       - name: Copy UI
         run: cp -r ui/dist/ui/browser boot/src/main/resources/static
