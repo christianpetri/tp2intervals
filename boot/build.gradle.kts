@@ -1,10 +1,12 @@
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+import org.jlleitschuh.gradle.ktlint.KtlintExtension
 
 plugins {
     id("org.springframework.boot") version "4.1.4"
     id("io.spring.dependency-management") version "1.1.7"
     id("org.openapi.generator") version "7.2.0"
+    id("org.jlleitschuh.gradle.ktlint") version "15.0.1"
     kotlin("jvm") version "2.3.21"
     kotlin("plugin.spring") version "2.3.21"
 }
@@ -70,4 +72,8 @@ tasks.withType<Test> {
 
 tasks.bootJar {
     archiveFileName.set("${project.name}.jar")
+}
+
+configure<KtlintExtension> {
+    baseline.set(file("ktlint-baseline.xml"))
 }
