@@ -16,7 +16,7 @@ $debugPort = $listener.LocalEndpoint.Port
 $listener.Stop()
 
 $process = Start-Process -FilePath $exe -ArgumentList @(
-    "--user-data-dir=`"$data`"",
+    "--user-data-dir=$data",
     "--remote-debugging-port=$debugPort"
 ) -PassThru
 
