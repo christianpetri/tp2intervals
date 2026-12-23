@@ -34,7 +34,7 @@
     "jdk:download:linux": "python ../jdktool/jdkutil.py clean download unzip -o linux -a x64",
     "jdk:download:win32": "python ../jdktool/jdkutil.py clean download unzip -o win -a x64",
     "jdk:download:darwin": "python ../jdktool/jdkutil.py clean download unzip -o mac -a x64 arm64",
-    "ui:start": "npm run start --prefix ../ui",
+    "ui:start": "npm run dev --prefix ../ui",
     "ui:build": "npm run build --prefix ../ui -- --base-href=./"
   },
   "dependencies": {
