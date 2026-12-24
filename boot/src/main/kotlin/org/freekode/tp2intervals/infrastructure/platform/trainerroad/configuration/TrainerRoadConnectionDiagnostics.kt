@@ -3,6 +3,13 @@ package org.freekode.tp2intervals.infrastructure.platform.trainerroad.configurat
 import org.slf4j.LoggerFactory
 
 object TrainerRoadConnectionDiagnostics {
+    enum class Outcome {
+        RESPONSE,
+        HTTP_ERROR,
+        TRANSPORT_ERROR,
+        DECODE_ERROR,
+    }
+
     private val log = LoggerFactory.getLogger(TrainerRoadConnectionDiagnostics::class.java)
     private val safeValue = Regex("[A-Za-z0-9._-]{1,128}")
     private val mediaType = Regex("[A-Za-z0-9!#\$&^_.+-]{1,64}/[A-Za-z0-9!#\$&^_.+-]{1,64}")
@@ -11,10 +18,12 @@ object TrainerRoadConnectionDiagnostics {
     fun logResponse(
         status: Int,
         headers: Map<String, Collection<String>>,
+        durationMillis: Long,
+        outcome: Outcome,
     ) {
         log.info(
-            "TrainerRoad connection test response: status={} cf-mitigated={} cf-ray={} server={} content-type={} content-length={} cf-cache-status={} retry-after={}",
-            status,
+            "TrainerRoad connection test response: status={} cf-mitigated={} cf-ray={} server={} content-type={} content-length={} cf-cache-status={} retry-after={} duration-ms={} outcome={} java-major={} os={} arch={} content-encoding={} transfer-encoding={} location={} www-authenticate={} cf-chl-out={} cf-chl-bypass={} server-timing={} alt-svc={}",
+            if (status > 0) status.toString() else "<unavailable>",
             headerValue(headers, "cf-mitigated"),
             headerValue(headers, "cf-ray"),
             server(headers),
@@ -22,7 +31,48 @@ object TrainerRoadConnectionDiagnostics {
             contentLength(headers),
             cacheStatus(headers),
             presence(headers, "retry-after"),
+            durationMillis,
+            outcome.name.lowercase(),
+            Runtime.version().feature(),
+            osFamily(),
+            architecture(),
+            allowedHeader(headers, "content-encoding", setOf("gzip", "br", "deflate", "identity", "zstd")),
+            allowedHeader(headers, "transfer-encoding", setOf("chunked", "identity")),
+            presence(headers, "location"),
+            presence(headers, "www-authenticate"),
+            presence(headers, "cf-chl-out"),
+            presence(headers, "cf-chl-bypass"),
+            presence(headers, "server-timing"),
+            presence(headers, "alt-svc"),
         )
+    }
+
+    private fun osFamily(): String {
+        val name = System.getProperty("os.name", "").lowercase()
+        return when {
+            name.startsWith("windows") -> "windows"
+            name.startsWith("linux") -> "linux"
+            name.startsWith("mac") -> "macos"
+            else -> "<other>"
+        }
+    }
+
+    private fun architecture(): String =
+        when (System.getProperty("os.arch", "").lowercase()) {
+            "amd64", "x86_64" -> "x86_64"
+            "aarch64", "arm64" -> "arm64"
+            "x86", "i386", "i486", "i586", "i686" -> "x86"
+            else -> "<other>"
+        }
+
+    private fun allowedHeader(
+        headers: Map<String, Collection<String>>,
+        name: String,
+        allowed: Set<String>,
+    ): String {
+        val value = firstValue(headers, name) ?: return "<missing>"
+        val normalized = value.lowercase()
+        return if (normalized in allowed) normalized else "<other>"
     }
 
     private fun firstValue(

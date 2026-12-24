@@ -1,5 +1,7 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration
 
+import feign.FeignException
+import feign.codec.DecodeException
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.config.AppConfigurationRepository
 import org.freekode.tp2intervals.domain.config.PlatformConfigurationRepository
@@ -12,6 +14,7 @@ import org.springframework.cache.CacheManager
 import org.springframework.cache.annotation.CacheConfig
 import org.springframework.cache.annotation.Cacheable
 import org.springframework.stereotype.Service
+import java.util.concurrent.TimeUnit
 
 @Service
 @CacheConfig(cacheNames = ["platformInfoCache"])
@@ -19,7 +22,8 @@ class TrainerRoadConfigurationRepository(
     private val appConfigurationRepository: AppConfigurationRepository,
     private val trainerRoadValidationApiClient: TrainerRoadValidationApiClient,
     private val cacheManager: CacheManager,
-) : PlatformConfigurationRepository, PlatformInfoRepository {
+) : PlatformConfigurationRepository,
+    PlatformInfoRepository {
     override fun platform() = Platform.TRAINER_ROAD
 
     @CatchFeignException(platform = Platform.TRAINER_ROAD)
@@ -42,9 +46,10 @@ class TrainerRoadConfigurationRepository(
 
     @Cacheable(key = "'trainer-road'")
     override fun platformInfo(): PlatformInfo {
-        val infoMap = mapOf(
-            "isValid" to isValid(),
-        )
+        val infoMap =
+            mapOf(
+                "isValid" to isValid(),
+            )
         return PlatformInfo(infoMap)
     }
 
@@ -58,10 +63,28 @@ class TrainerRoadConfigurationRepository(
         if (authCookie.isBlank()) {
             throw PlatformException(Platform.TRAINER_ROAD, "Access to the platform is not configured")
         }
-        val response = trainerRoadValidationApiClient.getMemberForConnectionTest(authCookie)
+        val started = System.nanoTime()
+        val response =
+            try {
+                trainerRoadValidationApiClient.getMemberForConnectionTest(authCookie)
+            } catch (e: FeignException) {
+                TrainerRoadConnectionDiagnostics.logResponse(
+                    e.status(),
+                    e.responseHeaders(),
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
+                    when {
+                        e is DecodeException -> TrainerRoadConnectionDiagnostics.Outcome.DECODE_ERROR
+                        e.status() <= 0 -> TrainerRoadConnectionDiagnostics.Outcome.TRANSPORT_ERROR
+                        else -> TrainerRoadConnectionDiagnostics.Outcome.HTTP_ERROR
+                    },
+                )
+                throw e
+            }
         TrainerRoadConnectionDiagnostics.logResponse(
             response.statusCode.value(),
             response.headers.headerSet().associate { it.key to it.value },
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
+            TrainerRoadConnectionDiagnostics.Outcome.RESPONSE,
         )
         val member =
             response.body ?: throw PlatformException(Platform.TRAINER_ROAD, "Access Denied")

@@ -3,6 +3,7 @@ package org.freekode.tp2intervals.infrastructure.platform.trainerroad.configurat
 import com.github.tomakehurst.wiremock.client.WireMock.aResponse
 import com.github.tomakehurst.wiremock.client.WireMock.get
 import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
+import com.github.tomakehurst.wiremock.http.Fault
 import config.BaseSpringITConfig
 import config.captureLogs
 import org.freekode.tp2intervals.infrastructure.PlatformException
@@ -40,6 +41,9 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
             }
         assertEquals(1, logs.size)
         assertTrue(logs.single().contains("status=200 cf-mitigated=challenge cf-ray=123abc-ZRH"))
+        assertTrue(logs.single().contains("duration-ms="))
+        assertTrue(logs.single().contains("outcome=response"))
+        assertTrue(logs.single().contains("java-major="))
         assertFalse(logs.single().contains("secret"))
         assertFalse(logs.single().contains("private-user"))
     }
@@ -62,8 +66,47 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
             }
         assertEquals(1, logs.size)
         assertTrue(logs.single().contains("status=403 cf-mitigated=<missing> cf-ray=abc-ZRH"))
+        assertTrue(logs.single().contains("outcome=http_error"))
         assertFalse(logs.single().contains("secret"))
         assertFalse(logs.single().contains("private-body"))
+    }
+
+    @Test
+    fun `logs transport failure without pretending there was an HTTP response`() {
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info"))
+                .willReturn(aResponse().withFault(Fault.CONNECTION_RESET_BY_PEER)),
+        )
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+            }
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("status=<unavailable>"))
+        assertTrue(logs.single().contains("duration-ms="))
+        assertTrue(logs.single().contains("outcome=transport_error"))
+        assertFalse(logs.single().contains("request-secret"))
+    }
+
+    @Test
+    fun `logs decoding failure without exposing response body`() {
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("private-invalid-json"),
+            ),
+        )
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+            }
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("status=200"))
+        assertTrue(logs.single().contains("outcome=decode_error"))
+        assertFalse(logs.single().contains("private-invalid-json"))
+        assertFalse(logs.single().contains("request-secret"))
     }
 
     @Test
@@ -98,6 +141,8 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
                 TrainerRoadConnectionDiagnostics.logResponse(
                     403,
                     mapOf("CF-MITIGATED" to listOf("private value"), "Cf-Ray" to listOf("x".repeat(129))),
+                    7,
+                    TrainerRoadConnectionDiagnostics.Outcome.HTTP_ERROR,
                 )
             }
         assertTrue(logs.single().contains("cf-mitigated=<invalid> cf-ray=<invalid>"))
@@ -117,7 +162,12 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
                         "Cf-Cache-Status" to listOf("dynamic"),
                         "Retry-After" to listOf("secret"),
                         "Set-Cookie" to listOf("secret"),
+                        "Location" to listOf("https://private.example/secret"),
+                        "CF-Chl-Out" to listOf("secret"),
+                        "Content-Encoding" to listOf("gzip"),
                     ),
+                    42,
+                    TrainerRoadConnectionDiagnostics.Outcome.HTTP_ERROR,
                 )
             }
         assertTrue(
@@ -126,6 +176,11 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
             ),
         )
         assertFalse(logs.single().contains("secret"))
+        assertTrue(logs.single().contains("duration-ms=42"))
+        assertTrue(logs.single().contains("content-encoding=gzip"))
+        assertTrue(logs.single().contains("location=<present>"))
+        assertTrue(logs.single().contains("cf-chl-out=<present>"))
+        assertFalse(logs.single().contains("private.example"))
     }
 
     @Test
@@ -139,7 +194,10 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
                         "content-type" to listOf("private content"),
                         "content-length" to listOf("private-length"),
                         "cf-cache-status" to listOf("private-cache"),
+                        "content-encoding" to listOf("private-encoding"),
                     ),
+                    0,
+                    TrainerRoadConnectionDiagnostics.Outcome.HTTP_ERROR,
                 )
             }
         assertTrue(
@@ -148,5 +206,6 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
             ),
         )
         assertFalse(logs.single().contains("private"))
+        assertTrue(logs.single().contains("content-encoding=<other>"))
     }
 }

@@ -6,8 +6,6 @@ import org.aspectj.lang.annotation.Around
 import org.aspectj.lang.annotation.Aspect
 import org.aspectj.lang.reflect.MethodSignature
 import org.freekode.tp2intervals.domain.Platform
-import org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration.TrainerRoadConfigurationRepository
-import org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration.TrainerRoadConnectionDiagnostics
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
@@ -26,9 +24,6 @@ class CatchFeignExceptionAspect {
         try {
             return joinPoint.proceed()
         } catch (e: FeignException) {
-            if (method.declaringClass == TrainerRoadConfigurationRepository::class.java && method.name == "testConnection") {
-                TrainerRoadConnectionDiagnostics.logResponse(e.status(), e.responseHeaders())
-            }
             log.warn(
                 "{} HTTP request failed with status {} during {} ({})",
                 platform,
