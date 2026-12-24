@@ -49,6 +49,74 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
     }
 
     @Test
+    fun `logs redacted JSON without changing the decoded result or ordinary validation`() {
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("""{"MemberId":42,"Username":"athlete","token":"secret-token","details":{"password":"secret"}}"""),
+            ),
+        )
+        val logs =
+            captureLogs(TrainerRoadBodySanitizer::class.java) {
+                assertEquals(TrainerRoadConnectionTestResponse(42, "athlete"), repository.testConnection("request-secret"))
+                assertEquals(42L, client.getMember("request-secret")?.MemberId)
+            }
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains(""""MemberId":42"""))
+        assertTrue(logs.single().contains(""""Username":"athlete""""))
+        assertTrue(logs.single().contains(""""details":{}"""))
+        assertFalse(logs.single().contains("token"))
+        assertFalse(logs.single().contains("password"))
+        assertFalse(logs.single().contains("secret"))
+    }
+
+    @Test
+    fun `logs sanitized challenge text without scripts or sensitive values`() {
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                aResponse()
+                    .withStatus(403)
+                    .withHeader("Content-Type", "text/html; charset=utf-8")
+                    .withBody(
+                        "<title>Just a moment...</title><script>secret-token</script>" +
+                            "<noscript>Enable JavaScript and cookies to continue</noscript>",
+                    ),
+            ),
+        )
+        val logs =
+            captureLogs(TrainerRoadBodySanitizer::class.java) {
+                assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+            }
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("<title>Just a moment...</title>"))
+        assertTrue(logs.single().contains("<noscript>Enable JavaScript and cookies to continue</noscript>"))
+        assertFalse(logs.single().contains("secret"))
+        assertFalse(logs.single().contains("<script>"))
+    }
+
+    @Test
+    fun `leaves oversized response intact without logging its contents`() {
+        val padding = "x".repeat(1024 * 1024 + 1)
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withBody("""{"MemberId":42,"Username":"athlete","padding":"$padding"}"""),
+            ),
+        )
+        val logs =
+            captureLogs(TrainerRoadBodySanitizer::class.java) {
+                assertEquals(TrainerRoadConnectionTestResponse(42, "athlete"), repository.testConnection("request-secret"))
+            }
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("<body too large>"))
+        assertFalse(logs.single().contains("athlete"))
+    }
+
+    @Test
     fun `logs denied response and missing header without response content`() {
         wireMockServer.stubFor(
             get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(

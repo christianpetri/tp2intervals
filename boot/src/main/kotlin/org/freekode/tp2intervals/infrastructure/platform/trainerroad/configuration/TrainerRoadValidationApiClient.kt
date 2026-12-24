@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestHeader
     value = "TrainerRoadValidationApiClient",
     url = "\${app.trainer-road.api-url}",
     dismiss404 = true,
+    configuration = [TrainerRoadValidationFeignConfig::class],
 )
 interface TrainerRoadValidationApiClient {
     @GetMapping("/app/api/member-info")
