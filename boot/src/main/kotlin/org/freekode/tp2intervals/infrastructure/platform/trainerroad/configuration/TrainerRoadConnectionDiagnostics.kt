@@ -14,6 +14,19 @@ object TrainerRoadConnectionDiagnostics {
     private val safeValue = Regex("[A-Za-z0-9._-]{1,128}")
     private val mediaType = Regex("[A-Za-z0-9!#\$&^_.+-]{1,64}/[A-Za-z0-9!#\$&^_.+-]{1,64}")
     private val cacheStatuses = setOf("HIT", "MISS", "EXPIRED", "STALE", "BYPASS", "DYNAMIC", "REVALIDATED", "UPDATING", "NONE", "UNKNOWN")
+    private val rayId = Regex("[0-9a-fA-F]{16,32}(?:-[A-Za-z0-9]{2,8})?")
+
+    fun isCloudflareChallenge(headers: Map<String, Collection<String>>): Boolean =
+        headers.entries.any { (name, values) ->
+            name.equals("cf-mitigated", ignoreCase = true) &&
+                values.any { it.trim().equals("challenge", ignoreCase = true) }
+        }
+
+    fun challengeMessage(headers: Map<String, Collection<String>>): String {
+        val ray = firstValue(headers, "cf-ray")?.takeIf { rayId.matches(it) }
+        val message = "Cloudflare presented a security challenge that the app cannot complete. Contact TrainerRoad support."
+        return if (ray == null) message else "$message Ray ID: $ray."
+    }
 
     fun logResponse(
         status: Int,

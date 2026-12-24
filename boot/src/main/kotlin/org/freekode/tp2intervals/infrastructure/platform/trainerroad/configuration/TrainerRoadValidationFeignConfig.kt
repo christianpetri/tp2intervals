@@ -21,25 +21,39 @@ class TrainerRoadBodyCapture(
             val method = request.requestTemplate()?.methodMetadata()?.method()
             val body = response.body()
             if (method?.declaringClass != TrainerRoadValidationApiClient::class.java ||
-                method.name != "getMemberForConnectionTest" ||
-                body == null
+                method.name != "getMemberForConnectionTest"
             ) {
                 response
             } else {
-                val stream = body.asInputStream()
-                val captured = stream.readNBytes(MAX_BODY_BYTES + 1)
-                if (captured.size > MAX_BODY_BYTES) {
-                    TrainerRoadBodySanitizer.logOmitted("body too large")
-                    response.toBuilder().body(SequenceInputStream(ByteArrayInputStream(captured), stream), body.length()).build()
-                } else {
-                    body.close()
-                    TrainerRoadBodySanitizer.logResponse(response.headers(), captured, objectMapper)
-                    response.toBuilder().body(captured).build()
+                val capturedResponse =
+                    if (body == null) {
+                        response
+                    } else {
+                        val stream = body.asInputStream()
+                        val captured = stream.readNBytes(MAX_BODY_BYTES + 1)
+                        if (captured.size > MAX_BODY_BYTES) {
+                            TrainerRoadBodySanitizer.logOmitted("body too large")
+                            response.toBuilder().body(SequenceInputStream(ByteArrayInputStream(captured), stream), body.length()).build()
+                        } else {
+                            body.close()
+                            TrainerRoadBodySanitizer.logResponse(response.headers(), captured, objectMapper)
+                            response.toBuilder().body(captured).build()
+                        }
+                    }
+                if (TrainerRoadConnectionDiagnostics.isCloudflareChallenge(capturedResponse.headers())) {
+                    capturedResponse.close()
+                    throw TrainerRoadChallengeException(capturedResponse.status(), capturedResponse.headers())
                 }
+                capturedResponse
             }
         }
 
     companion object {
         private const val MAX_BODY_BYTES = 1024 * 1024
     }
+
+    class TrainerRoadChallengeException(
+        val status: Int,
+        val headers: Map<String, Collection<String>>,
+    ) : RuntimeException()
 }

@@ -67,6 +67,14 @@ class TrainerRoadConfigurationRepository(
         val response =
             try {
                 trainerRoadValidationApiClient.getMemberForConnectionTest(authCookie)
+            } catch (e: TrainerRoadBodyCapture.TrainerRoadChallengeException) {
+                TrainerRoadConnectionDiagnostics.logResponse(
+                    e.status,
+                    e.headers,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started),
+                    TrainerRoadConnectionDiagnostics.Outcome.HTTP_ERROR,
+                )
+                throw PlatformException(Platform.TRAINER_ROAD, TrainerRoadConnectionDiagnostics.challengeMessage(e.headers))
             } catch (e: FeignException) {
                 TrainerRoadConnectionDiagnostics.logResponse(
                     e.status(),

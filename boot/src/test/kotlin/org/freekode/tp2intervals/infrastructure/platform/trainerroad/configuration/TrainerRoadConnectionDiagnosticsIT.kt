@@ -6,6 +6,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
 import com.github.tomakehurst.wiremock.http.Fault
 import config.BaseSpringITConfig
 import config.captureLogs
+import feign.FeignException
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -28,7 +29,6 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
                 aResponse()
                     .withStatus(200)
                     .withHeader("Content-Type", "application/json")
-                    .withHeader("Cf-Mitigated", "challenge")
                     .withHeader("CF-RAY", "123abc-ZRH")
                     .withHeader("Set-Cookie", "response-secret")
                     .withBody("""{"MemberId":42,"Username":"private-user"}"""),
@@ -40,7 +40,7 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
                 assertEquals(TrainerRoadConnectionTestResponse(42, "private-user"), repository.testConnection("request-secret"))
             }
         assertEquals(1, logs.size)
-        assertTrue(logs.single().contains("status=200 cf-mitigated=challenge cf-ray=123abc-ZRH"))
+        assertTrue(logs.single().contains("status=200 cf-mitigated=<missing> cf-ray=123abc-ZRH"))
         assertTrue(logs.single().contains("duration-ms="))
         assertTrue(logs.single().contains("outcome=response"))
         assertTrue(logs.single().contains("java-major="))
@@ -94,6 +94,73 @@ class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
         assertTrue(logs.single().contains("<noscript>Enable JavaScript and cookies to continue</noscript>"))
         assertFalse(logs.single().contains("secret"))
         assertFalse(logs.single().contains("<script>"))
+    }
+
+    @Test
+    fun `reports Cloudflare challenges regardless of HTTP status`() {
+        for (status in listOf(200, 403, 404)) {
+            wireMockServer.stubFor(
+                get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                    aResponse()
+                        .withStatus(status)
+                        .withHeader("Cf-Mitigated", "challenge")
+                        .withHeader("CF-RAY", "a6eb9ce9f8250d51-ZRH")
+                        .withHeader("Content-Type", "text/html")
+                        .withBody("<title>Just a moment...</title>"),
+                ),
+            )
+            val logs =
+                captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                    val error = assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+                    assertEquals(
+                        "Cloudflare presented a security challenge that the app cannot complete. " +
+                            "Contact TrainerRoad support. Ray ID: a6eb9ce9f8250d51-ZRH.",
+                        error.message,
+                    )
+                }
+            assertEquals(1, logs.size)
+            assertTrue(logs.single().contains("status=$status cf-mitigated=challenge"))
+        }
+    }
+
+    @Test
+    fun `does not expose invalid ray identifiers or classify other responses as challenges`() {
+        val diagnostics = TrainerRoadConnectionDiagnostics
+        assertTrue(diagnostics.isCloudflareChallenge(mapOf("CF-MITIGATED" to listOf("Challenge"))))
+        assertFalse(diagnostics.isCloudflareChallenge(mapOf("cf-mitigated" to listOf("other"))))
+
+        for (ray in listOf(null, "private-value")) {
+            val response = aResponse().withStatus(403).withHeader("cf-mitigated", "challenge")
+            if (ray != null) response.withHeader("cf-ray", ray)
+            wireMockServer.stubFor(get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(response))
+            val error = assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+            assertEquals(
+                "Cloudflare presented a security challenge that the app cannot complete. Contact TrainerRoad support.",
+                error.message,
+            )
+        }
+
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                aResponse()
+                    .withStatus(403)
+                    .withHeader("cf-mitigated", "other"),
+            ),
+        )
+        val error = assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+        assertEquals("Access denied", error.message)
+    }
+
+    @Test
+    fun `ordinary validation does not use connection-test challenge handling`() {
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                aResponse()
+                    .withStatus(403)
+                    .withHeader("cf-mitigated", "challenge"),
+            ),
+        )
+        assertThrows(FeignException::class.java) { client.getMember("request-secret") }
     }
 
     @Test
