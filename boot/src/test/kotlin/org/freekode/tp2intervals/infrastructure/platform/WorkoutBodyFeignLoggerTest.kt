@@ -124,4 +124,15 @@ class WorkoutBodyFeignLoggerTest {
             appender.stop()
         }
     }
+
+    @Test
+    fun `handles null numeric and object structure values safely`() =
+        capture { events ->
+            bodyLogger.logRequestBody(configKey, request("""{"structure":null}"""))
+            bodyLogger.logRequestBody(configKey, request("""{"structure":123}"""))
+            bodyLogger.logRequestBody(configKey, request("""{"structure":{"steps":[{"length":{"value":300}}]}}"""))
+            assertTrue(events.list[0].formattedMessage.contains(""""structure":null"""))
+            assertTrue(events.list[1].formattedMessage.contains(""""structure":"[redacted]""""))
+            assertTrue(events.list[2].formattedMessage.contains(""""value":300"""))
+        }
 }

@@ -1,14 +1,14 @@
 package org.freekode.tp2intervals.app.workout.schedule
 
-import com.fasterxml.jackson.core.JsonParser
-import com.fasterxml.jackson.core.JsonToken
-import com.fasterxml.jackson.databind.DeserializationContext
-import com.fasterxml.jackson.databind.JsonDeserializer
-import com.fasterxml.jackson.databind.annotation.JsonDeserialize
 import org.freekode.tp2intervals.app.workout.CopyFromCalendarToCalendarRequest
 import org.freekode.tp2intervals.app.workout.TrainerRoadSyncMode
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.TrainingType
+import tools.jackson.core.JsonParser
+import tools.jackson.core.JsonToken
+import tools.jackson.databind.DeserializationContext
+import tools.jackson.databind.ValueDeserializer
+import tools.jackson.databind.annotation.JsonDeserialize
 import java.time.LocalDate
 
 data class C2CTodayScheduledRequest(
@@ -47,12 +47,12 @@ data class C2CTodayScheduledRequest(
         )
 }
 
-class IntervalMinutesDeserializer : JsonDeserializer<Int>() {
+class IntervalMinutesDeserializer : ValueDeserializer<Int>() {
     override fun deserialize(
         parser: JsonParser,
         context: DeserializationContext,
     ): Int {
-        if (parser.currentToken != JsonToken.VALUE_NUMBER_INT) {
+        if (parser.currentToken() != JsonToken.VALUE_NUMBER_INT) {
             return context.reportInputMismatch(Int::class.java, "Sync interval must be a whole number of minutes")
         }
         return parser.intValue

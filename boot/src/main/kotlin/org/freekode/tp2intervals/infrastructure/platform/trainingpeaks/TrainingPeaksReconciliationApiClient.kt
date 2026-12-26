@@ -1,7 +1,5 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainingpeaks
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.CreateTPWorkoutRequestDTO
 import org.springframework.cloud.openfeign.FeignClient
 import org.springframework.web.bind.annotation.DeleteMapping
@@ -10,6 +8,8 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 
 @FeignClient(
     value = "TrainingPeaksReconciliationApiClient",

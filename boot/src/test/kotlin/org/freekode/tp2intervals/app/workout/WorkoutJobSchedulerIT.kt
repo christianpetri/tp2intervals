@@ -1,6 +1,6 @@
 package org.freekode.tp2intervals.app.workout
 
-import com.fasterxml.jackson.databind.JsonMappingException
+import tools.jackson.databind.DatabindException
 import config.BaseSpringITConfig
 import config.mock.ObjectMapperFactory
 import org.assertj.core.api.Assertions.assertThat
@@ -160,7 +160,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
         assertThat(
             mapper.readValue(json.dropLast(1) + ""","intervalMinutes":60}""", C2CTodayScheduledRequest::class.java).intervalMinutes,
         ).isEqualTo(60)
-        assertThrows(JsonMappingException::class.java) {
+        assertThrows(DatabindException::class.java) {
             mapper.readValue(json.dropLast(1) + ""","intervalMinutes":3.5}""", C2CTodayScheduledRequest::class.java)
         }
         for (invalid in listOf(2, 1441)) {

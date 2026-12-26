@@ -6,6 +6,7 @@ import com.github.tomakehurst.wiremock.junit5.WireMockExtension
 import org.freekode.tp2intervals.app.workout.CopyFromCalendarToCalendarRequest
 import org.freekode.tp2intervals.app.workout.TrainerRoadSyncMode
 import org.freekode.tp2intervals.app.workout.WorkoutService
+import org.freekode.tp2intervals.app.workout.schedule.C2CTodayScheduledRequest
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.TrainingType
@@ -13,6 +14,10 @@ import org.freekode.tp2intervals.domain.workout.CopyOnceMarker
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.WorkoutRepository
+import org.freekode.tp2intervals.domain.workout.structure.SingleStep
+import org.freekode.tp2intervals.domain.workout.structure.StepLength
+import org.freekode.tp2intervals.domain.workout.structure.StepTarget
+import org.freekode.tp2intervals.domain.workout.structure.WorkoutStructure
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.freekode.tp2intervals.infrastructure.configuration.DefaultConfiguration
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.configuration.IntervalsConfigurationRepository
@@ -20,9 +25,11 @@ import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.Cr
 import org.freekode.tp2intervals.infrastructure.platform.intervalsicu.workout.IntervalsWorkoutRepository
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.TrainingPeaksApiClient
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.TrainingPeaksReconciliationApiClient
+import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.structure.ToTPStructureConverter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.RegisterExtension
 import org.mockito.Mockito.mock
@@ -32,7 +39,10 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.test.context.ActiveProfiles
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import tools.jackson.databind.DatabindException
+import tools.jackson.databind.json.JsonMapper
 import java.time.LocalDate
+import java.time.OffsetDateTime
 
 @SpringBootTest
 @ActiveProfiles("it")
@@ -82,6 +92,32 @@ class IntervalsApiClientIT {
     @Autowired
     lateinit var trainingPeaksReconciliationClient: TrainingPeaksReconciliationApiClient
 
+    @Autowired
+    lateinit var jsonMapper: JsonMapper
+
+    @Test
+    fun `configured mapper preserves scheduled JSON and date offsets`() {
+        val json =
+            """{"types":["BIKE"],"skipSynced":true,"sourcePlatform":"INTERVALS","targetPlatform":"TRAINING_PEAKS",""" +
+                """"intervalMinutes":60,"futureField":"ignored"}"""
+        val request = jsonMapper.readValue(json, C2CTodayScheduledRequest::class.java)
+        assertEquals(60, request.intervalMinutes)
+        assertFalse(jsonMapper.readTree(jsonMapper.writeValueAsString(request)).has("defaultStartTime"))
+        assertThrows(DatabindException::class.java) {
+            jsonMapper.readValue(json.replace(":60,", ":3.5,"), C2CTodayScheduledRequest::class.java)
+        }
+        val offset = OffsetDateTime.parse("2026-12-10T18:00:00+02:00")
+        assertEquals(offset, jsonMapper.readValue("\"$offset\"", OffsetDateTime::class.java))
+        val structure =
+            WorkoutStructure(
+                WorkoutStructure.TargetUnit.FTP_PERCENTAGE,
+                listOf(SingleStep(null, StepLength.seconds(300), StepTarget(50, 50), null, false)),
+            )
+        val structureJson = jsonMapper.readTree(ToTPStructureConverter.toStructureString(jsonMapper, structure))
+        assertFalse(structureJson.has("visualizationDistanceUnit"))
+        assertFalse(structureJson["structure"][0]["steps"][0].has("name"))
+    }
+
     @Test
     fun `both TrainingPeaks clients read structured workouts through the v7 list endpoint`() {
         val path = "$TP_LIST_BASE/2026-11-23/2026-11-23"
@@ -93,6 +129,7 @@ class IntervalsApiClientIT {
               "workoutTypeValueId": 2,
               "title": "Workout",
               "description": "Planned",
+              "unknownFutureField": "ignored",
               "totalTimePlanned": 0.25,
               "tssPlanned": 25,
               "coachComments": "Comment",
@@ -116,9 +153,9 @@ class IntervalsApiClientIT {
         assertEquals("1001", typed.id)
         assertEquals("Planned", typed.description)
         assertEquals("percentOfFtp", typed.structure?.primaryIntensityMetric)
-        assertEquals("1001", raw["workoutId"].asText())
-        assertEquals("Comment", raw["coachComments"].asText())
-        assertEquals("percentOfFtp", raw["structure"]["primaryIntensityMetric"].asText())
+        assertEquals("1001", raw["workoutId"].asString())
+        assertEquals("Comment", raw["coachComments"].asString())
+        assertEquals("percentOfFtp", raw["structure"]["primaryIntensityMetric"].asString())
         wireMock.verify(2, getRequestedFor(urlEqualTo(path)))
     }
 

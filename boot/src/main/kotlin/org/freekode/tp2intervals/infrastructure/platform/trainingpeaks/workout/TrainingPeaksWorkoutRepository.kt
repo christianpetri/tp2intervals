@@ -1,7 +1,7 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.node.ObjectNode
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.librarycontainer.LibraryContainer
@@ -42,7 +42,7 @@ class TrainingPeaksWorkoutRepository(
     private val tpWorkoutLibraryRepository: TPWorkoutLibraryRepository,
     private val tpAttachmentService: TPAttachmentService,
     private val trainingPeaksConfigurationRepository: TrainingPeaksConfigurationRepository,
-    private val objectMapper: ObjectMapper,
+    private val objectMapper: JsonMapper,
     private val reconciliationApiClient: TrainingPeaksReconciliationApiClient,
 ) : WorkoutRepository {
     private val log = LoggerFactory.getLogger(this.javaClass)
@@ -72,7 +72,7 @@ class TrainingPeaksWorkoutRepository(
     ): String {
         val accountId = calendarAccountId()
         val response = reconciliationApiClient.createWorkout(accountId, createRequest(accountId, workout, sourcePlatform))
-        return response.path("workoutId").asText().takeIf { (it.toLongOrNull() ?: 0) > 0 }
+        return response.path("workoutId").asString("").takeIf { (it.toLongOrNull() ?: 0) > 0 }
             ?: throw PlatformException(Platform.TRAINING_PEAKS, "TrainingPeaks did not confirm the workout ID; review before retrying")
     }
 
@@ -101,7 +101,7 @@ class TrainingPeaksWorkoutRepository(
         current.put("description", description)
         val response = reconciliationApiClient.updateWorkout(accountId, id, current)
         val verified = reconciliationApiClient.getWorkout(accountId, id)
-        if (response.path("workoutId").asText() != id || verified.path("description").asText() != description) {
+        if (response.path("workoutId").asString("") != id || verified.path("description").asString("") != description) {
             throw PlatformException(Platform.TRAINING_PEAKS, "Could not verify the source copy record; review before retrying")
         }
     }
@@ -127,7 +127,7 @@ class TrainingPeaksWorkoutRepository(
         val requests = workouts.map { createRequest(userId, it) }
         requests.forEach { request ->
             val result = reconciliationApiClient.createWorkout(userId, request)
-            if ((result.path("workoutId").asText().toLongOrNull() ?: 0) <= 0) {
+            if ((result.path("workoutId").asString("").toLongOrNull() ?: 0) <= 0) {
                 throw PlatformException(
                     Platform.TRAINING_PEAKS,
                     "TrainingPeaks did not confirm the workout ID; check the calendar before retrying",
@@ -158,7 +158,7 @@ class TrainingPeaksWorkoutRepository(
         val requests = workouts.map { createRequest(userId, it, sourcePlatform) }
         requests.forEach { request ->
             val result = reconciliationApiClient.createWorkout(userId, request)
-            val id = result.path("workoutId").asText()
+            val id = result.path("workoutId").asString("")
             if ((id.toLongOrNull() ?: 0) <= 0) {
                 throw PlatformException(
                     Platform.TRAINING_PEAKS,
@@ -307,12 +307,12 @@ class TrainingPeaksWorkoutRepository(
             if (field == "tssPlanned" && sourcePlatform == Platform.TRAINER_ROAD_CALENDAR && request.tssPlanned == null) {
                 return@forEach
             }
-            current.set<com.fasterxml.jackson.databind.JsonNode>(field, fields.get(field) ?: objectMapper.nullNode())
+            current.set(field, fields.get(field) ?: objectMapper.nullNode())
         }
         if (sourcePlatform == Platform.TRAINER_ROAD_CALENDAR) {
             listOf("ifPlanned", "energyPlanned").forEach { field ->
                 fields.get(field)?.takeUnless { it.isNull }?.let {
-                    current.set<com.fasterxml.jackson.databind.JsonNode>(field, it)
+                    current.set(field, it)
                 }
             }
         }
@@ -320,7 +320,7 @@ class TrainingPeaksWorkoutRepository(
             current.put("startTimePlanned", requireNotNull(source.date).atTime(it).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))
         }
         val result = reconciliationApiClient.updateWorkout(userId, id, current)
-        if (result.path("workoutId").asText() != id) {
+        if (result.path("workoutId").asString("") != id) {
             throw PlatformException(
                 Platform.TRAINING_PEAKS,
                 "TrainingPeaks did not confirm the workout update; check the calendar before retrying",
@@ -525,13 +525,13 @@ class TrainingPeaksWorkoutRepository(
         val plannedDateTime =
             when {
                 plannedTime == null || plannedTime.isNull -> null
-                !plannedTime.isTextual -> {
+                !plannedTime.isString -> {
                     plannedTimeKnown = false
                     null
                 }
                 else ->
                     try {
-                        LocalDateTime.parse(plannedTime.asText(), DateTimeFormatter.ISO_LOCAL_DATE_TIME)
+                        LocalDateTime.parse(plannedTime.asString(), DateTimeFormatter.ISO_LOCAL_DATE_TIME)
                     } catch (e: DateTimeParseException) {
                         plannedTimeKnown = false
                         null
