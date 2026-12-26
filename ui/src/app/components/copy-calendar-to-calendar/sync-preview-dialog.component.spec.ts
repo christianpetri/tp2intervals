@@ -31,6 +31,11 @@ describe('SyncPreviewDialogComponent', () => {
     return fixture.nativeElement.textContent.replace(/\s+/g, ' ');
   }
 
+  it('shows a TrainingPeaks date warning in the preview', () => {
+    expect(render({...preview, trainingPeaksWarning: 'TrainingPeaks Basic may reject these dates.'}))
+      .toContain('TrainingPeaks Basic may reject these dates.');
+  });
+
   it('explains that add-only matches are not checked and does not warn about removal', () => {
     const text = render(preview);
     expect(text).toContain('No changes planned.');

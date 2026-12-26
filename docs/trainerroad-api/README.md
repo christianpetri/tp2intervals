@@ -86,16 +86,17 @@ two hours earlier than the times shown to the user; their timezone interpretatio
 Other endpoints may expose associations not present in the timeline.
 
 The current planned-workout sync reads `PlannedActivities` but does not check the `Activities`
-list for completion. In particular, an Intervals.icu Mirror operation does not establish that a
-stale planned event is unpaired or incomplete before updating or removing it.
+list for completion. Intervals.icu Mirror checks the destination's pairing field before updates
+and removals, but cannot establish that every completed activity is paired.
 
 In a separate read-only Intervals.icu check, future planned events exposed `paired_activity_id`,
 and a completed activity exposed `paired_event_id`. The observed values were null for the
 unpaired records. In a separate live synthetic test, a planned event was created first and a
 matching simulated activity uploaded afterwards. Intervals paired them, and both fields referred
-to the corresponding record on subsequent reads. These fields are not included in the current
-Intervals reconciliation DTO. Their behavior in other cases and during concurrent updates still
-needs verification before relying on them as a completion-safety check.
+to the corresponding record on subsequent reads. The Intervals event reconciliation DTO includes
+`paired_activity_id` and the app checks it before updating or removing an event; it does not use
+the activity's `paired_event_id` for this check. Pairing is not guaranteed, and a completion can
+race with a write.
 
 In one live test, a synthetic planned event was created after a completed indoor activity
 already existed on the same date and time. Both pairing fields remained null on subsequent
@@ -128,13 +129,11 @@ Workout.WorkoutData[].Tick
 Workout.WorkoutData[].FtpPercent
 ```
 
-Sample tick values are one-second data points. When converting an interval:
-
-1. Use `WorkoutData` values at the interval start and the final tick.
-2. Fall back to `IntervalData[].StartTargetPowerPercent`.
-3. Fall back to `EndTargetPowerPercent` when supplied.
-4. Never silently invent power if no source value exists; emit a debug warning and 0 only as an
-   explicit missing-data signal.
+Sample tick values are one-second data points. When samples are available, the mapper uses every
+sample in each interval and splits it into steps whose integer targets stay within one percentage
+point of the source samples. Missing or invalid samples cause an error. When samples are absent,
+the mapper warns and uses interval start and end targets, falling back to the start value for a
+missing end target. A missing start target causes an error rather than inventing power.
 
 The `IntervalData[].Name == "Fake"` entries are recovery or gap segments used by the chart.
 The mapper should still inspect them unless an application-specific rule explicitly excludes them.

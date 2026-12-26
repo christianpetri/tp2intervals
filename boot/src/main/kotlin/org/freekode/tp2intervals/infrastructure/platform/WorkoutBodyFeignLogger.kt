@@ -1,22 +1,22 @@
 package org.freekode.tp2intervals.infrastructure.platform
 
-import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.DeserializationFeature
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ArrayNode
-import com.fasterxml.jackson.databind.node.ObjectNode
 import feign.Logger
 import feign.Request
 import feign.Response
 import org.slf4j.LoggerFactory
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import tools.jackson.databind.node.ArrayNode
+import tools.jackson.databind.node.ObjectNode
 import java.io.ByteArrayInputStream
 import java.io.SequenceInputStream
 import java.nio.charset.StandardCharsets
 
 class WorkoutBodyFeignLogger : Logger() {
     private val log = LoggerFactory.getLogger(javaClass)
-    private val mapper = ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+    private val mapper = JsonMapper.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build()
 
     override fun log(configKey: String, format: String, vararg args: Any?) = Unit
 
@@ -66,7 +66,7 @@ class WorkoutBodyFeignLogger : Logger() {
     private fun sanitizedJson(body: String): String {
         val tree = try {
             mapper.readTree(body)
-        } catch (_: JsonProcessingException) {
+        } catch (_: JacksonException) {
             return "<omitted: invalid or non-JSON body>"
         } ?: return "<omitted: invalid or non-JSON body>"
         if (!tree.isObject && !tree.isArray) return "<omitted: non-object JSON body>"
@@ -79,10 +79,10 @@ class WorkoutBodyFeignLogger : Logger() {
     }
 
     private fun sanitize(node: JsonNode, path: List<String>, depth: Int): JsonNode {
-        if (depth > 64) return mapper.nodeFactory.textNode("[depth limit]")
+        if (depth > 64) return mapper.nodeFactory.stringNode("[depth limit]")
         if (node.isObject) {
             val result: ObjectNode = mapper.createObjectNode()
-            node.fields().forEachRemaining { (name, value) ->
+            node.properties().forEach { (name, value) ->
                 val key = name.lowercase()
                 val safeName = if (key in SAFE_FIELD_NAMES || (SAFE_FIELD_NAME.matches(name) && !isSensitiveField(key))) {
                     name
@@ -90,22 +90,22 @@ class WorkoutBodyFeignLogger : Logger() {
                     "_redacted_key_${result.size()}"
                 }
                 val sanitized = if (isSensitiveField(key)) {
-                    mapper.nodeFactory.textNode("[redacted]")
-                } else if (key == "structure" && value.isTextual) {
+                    mapper.nodeFactory.stringNode("[redacted]")
+                } else if (key == "structure" && value.isString) {
                     val nested = try {
-                        mapper.readTree(value.textValue())
-                    } catch (_: JsonProcessingException) {
+                        mapper.readTree(value.stringValue())
+                    } catch (_: JacksonException) {
                         null
                     }
                     if (nested != null && (nested.isObject || nested.isArray)) {
-                        mapper.nodeFactory.textNode(mapper.writeValueAsString(sanitize(nested, path + key, depth + 1)))
+                        mapper.nodeFactory.stringNode(mapper.writeValueAsString(sanitize(nested, path + key, depth + 1)))
                     } else {
-                        mapper.nodeFactory.textNode("[redacted]")
+                        mapper.nodeFactory.stringNode("[redacted]")
                     }
                 } else {
                     sanitize(value, path + key, depth + 1)
                 }
-                result.set<JsonNode>(safeName, sanitized)
+                result.set(safeName, sanitized)
             }
             return result
         }
@@ -118,8 +118,8 @@ class WorkoutBodyFeignLogger : Logger() {
         val key = path.lastOrNull().orEmpty()
         if (node.isNumber && key in METRIC_FIELDS && path.any { it in METRIC_CONTEXTS }) return node
         if (node.isBoolean && key in BOOLEAN_FIELDS && path.any { it in METRIC_CONTEXTS }) return node
-        if (node.isTextual && key in ENUM_FIELDS && node.textValue() in SAFE_ENUM_VALUES) return node
-        return mapper.nodeFactory.textNode("[redacted]")
+        if (node.isString && key in ENUM_FIELDS && node.stringValue() in SAFE_ENUM_VALUES) return node
+        return mapper.nodeFactory.stringNode("[redacted]")
     }
 
     private fun isSensitiveField(key: String): Boolean =

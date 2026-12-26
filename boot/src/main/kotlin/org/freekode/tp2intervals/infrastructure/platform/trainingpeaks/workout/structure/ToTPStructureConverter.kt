@@ -1,28 +1,27 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.structure
 
-import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.ObjectMapper
 import org.freekode.tp2intervals.domain.workout.structure.MultiStep
 import org.freekode.tp2intervals.domain.workout.structure.SingleStep
 import org.freekode.tp2intervals.domain.workout.structure.StepLength
-import org.freekode.tp2intervals.domain.workout.structure.WorkoutStep
 import org.freekode.tp2intervals.domain.workout.structure.StepTarget
+import org.freekode.tp2intervals.domain.workout.structure.WorkoutStep
 import org.freekode.tp2intervals.domain.workout.structure.WorkoutStructure
+import tools.jackson.databind.json.JsonMapper
 
 class ToTPStructureConverter(
-    private val objectMapper: ObjectMapper,
+    private val objectMapper: JsonMapper,
     private val structure: WorkoutStructure,
 ) {
     companion object {
-        fun toStructureString(objectMapper: ObjectMapper, structure: WorkoutStructure) =
-            ToTPStructureConverter(objectMapper, structure).toTPStructureStr()
+        fun toStructureString(
+            objectMapper: JsonMapper,
+            structure: WorkoutStructure,
+        ) = ToTPStructureConverter(objectMapper, structure).toTPStructureStr()
     }
 
     fun toTPStructureStr(): String {
         val structure = mapToWorkoutStructure(structure.steps)
-        return objectMapper.copy()
-            .setSerializationInclusion(JsonInclude.Include.NON_NULL)
-            .writeValueAsString(structure)
+        return objectMapper.writeValueAsString(structure)
     }
 
     private fun mapToWorkoutStructure(steps: List<WorkoutStep>): TPWorkoutStructureDTO {
@@ -54,8 +53,8 @@ class ToTPStructureConverter(
         return false
     }
 
-    private fun mapToStructureStep(workoutStep: WorkoutStep): TPStructureStepDTO {
-        return if (workoutStep.isSingleStep()) {
+    private fun mapToStructureStep(workoutStep: WorkoutStep): TPStructureStepDTO =
+        if (workoutStep.isSingleStep()) {
             val singleStep = workoutStep as SingleStep
             if (singleStep.ramp) {
                 mapMultiStep(workoutStep.convertRampToMultiStep())
@@ -65,12 +64,8 @@ class ToTPStructureConverter(
         } else {
             mapMultiStep(workoutStep as MultiStep)
         }
-    }
 
-    private fun mapSingleStep(singleStep: SingleStep): TPStructureStepDTO {
-        val singleStepDTO = mapToStepDTO(singleStep)
-        return TPStructureStepDTO.singleStep(singleStepDTO)
-    }
+    private fun mapSingleStep(singleStep: SingleStep): TPStructureStepDTO = TPStructureStepDTO.singleStep(mapToStepDTO(singleStep))
 
     private fun mapMultiStep(workoutStep: MultiStep): TPStructureStepDTO {
         val stepDTOs = workoutStep.steps.map { mapToStepDTO(it) }

@@ -12,6 +12,11 @@ class TrainingPeaksUserRepository(
     @Cacheable(key = "'singleton'")
     fun getUser(): TrainingPeaksUser {
         val dto = trainingPeaksUserApiClient.getUser()
-        return TrainingPeaksUser(dto.userId!!, dto.accountStatus.isAthlete, dto.accountStatus.isPremium)
+        return TrainingPeaksUser(
+            dto.userId!!,
+            dto.accountStatus.isAthlete,
+            dto.settingsPremium ?: dto.accountStatus.isPremium,
+            dto.timeZone,
+        )
     }
 }

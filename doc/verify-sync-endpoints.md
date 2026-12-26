@@ -5,6 +5,46 @@ to verify TrainerRoad -> TrainingPeaks -> Intervals.icu and TrainerRoad ->
 Intervals.icu -> TrainingPeaks. The provider APIs are unofficial and may
 change. Use only accounts and data you are authorized to access.
 
+The app's unofficial workout-list endpoints use `/fitness/v7` and its other
+workout endpoints use `/fitness/v6`; calendar notes use `/fitness/v1`, identity
+and token calls use `/users/v3`, plans use `/plans/v1`, and workout libraries
+use `/exerciselibrary/v2`. These services are versioned
+independently; a lower version number does not establish that an endpoint is
+obsolete, and the latest internal versions are not known. TrainingPeaks'
+[Partners API](https://github.com/TrainingPeaks/PartnersAPI/wiki/API-Endpoints)
+is a separate, access-controlled API with different endpoints and behavior.
+
+### Observed internal endpoint versions
+
+On 2026-12-26, the following exact paths were tested on one Basic athlete
+account. A 404 applies to the tested path and account; it does not rule out
+a newer endpoint with a different shape or availability. Empty results and
+matching selected fields do not establish full compatibility.
+
+| Endpoint family | App version | Observation |
+| --- | --- | --- |
+| Workout list | fitness v7 | v7 returned one known structured test workout with the same selected fields as v6; v8 returned 404. In a separate read from 30 days before today through today, v6 and v7 returned the same 22 workout IDs and top-level property sets, with matching selected fields used by the app. The web app was also observed using v7 for a list. Full response and general range compatibility remain unverified. |
+| Single workout, create, update, delete, details, FIT | fitness v6 | v6 worked for disposable structured workouts. Each corresponding v7 and v8 path returned 404. Failed update and delete attempts were checked against v6. |
+| Workout attachment download | fitness v6 | Higher versions were not tested: no disposable attachment was available. |
+| Calendar notes | fitness v1 | v1, v2 and v3 returned empty arrays from 90 days before today through tomorrow; v4, v7 and v8 returned 404. The web app was observed requesting v3, but no nonempty note was found for comparison, and creating a disposable note returned 403. v2/v3 compatibility is unknown. |
+| Identity and cookie-to-token | users v3 | v3 worked; v4, v7 and v8 returned 404 for both paths. |
+| Plan list and detail | plans v1 | v1 worked for an accessible plan; v2, v7 and v8 returned 404. The list also returned 404 on v3. |
+| Plan workouts, notes and events | plans v1 | With one plan and a same-day range, v1 workouts and events returned 403 and notes returned an empty array; v2, v7 and v8 returned 404. |
+| Plan apply and remove | plans v1 | Higher versions were not tested: no disposable plan was authorized. |
+| Library list and items | exerciselibrary v2 | v2 worked, although the tested library's items were empty; v3, v7 and v8 returned 404 for both. The list also returned 404 on v4. |
+
+The v7 workout list does not imply that other routes support v7. Other endpoint
+versions remain unchanged where higher versions failed or compatibility is
+unverified.
+
+After switching the workout lists to v7, the rebuilt app was tested with one
+disposable swim workout in each direction between TrainingPeaks and an
+Intervals.icu test account. Each Add missing preview selected exactly the test
+workout; the copy retained its source identity and test description, and a
+repeat preview proposed no addition. All four test workouts were removed and
+verified absent. Mirror, scheduling, Premium notes, attachments and plans were
+not tested.
+
 ## Safety and preparation
 
 - Prefer disposable accounts and a test date containing only test workouts.

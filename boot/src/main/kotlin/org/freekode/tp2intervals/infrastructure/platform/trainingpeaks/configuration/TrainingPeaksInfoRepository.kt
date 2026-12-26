@@ -24,11 +24,13 @@ class TrainingPeaksInfoRepository(
         }
 
         val user = trainingPeaksUserRepository.getUser()
-        val infoMap = mapOf(
-            "isValid" to true,
-            "isAthlete" to user.isAthlete,
-            "isPremium" to user.isPremium
-        )
+        val infoMap =
+            mutableMapOf<String, Any>(
+                "isValid" to true,
+                "isAthlete" to user.isAthlete,
+            )
+        user.isPremium?.let { infoMap["isPremium"] = it }
+        user.timeZone?.let { infoMap["timeZone"] = it }
         return PlatformInfo(infoMap)
     }
 }

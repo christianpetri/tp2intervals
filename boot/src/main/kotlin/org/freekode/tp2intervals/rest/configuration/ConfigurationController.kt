@@ -9,8 +9,8 @@ import org.slf4j.LoggerFactory
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
-import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.PutMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RestController
 
@@ -28,7 +28,9 @@ class ConfigurationController(
     }
 
     @PutMapping("/api/configuration")
-    fun updateConfiguration(@RequestBody requestDTO: UpdateConfigurationRequestDTO): ResponseEntity<ErrorResponseDTO> {
+    fun updateConfiguration(
+        @RequestBody requestDTO: UpdateConfigurationRequestDTO,
+    ): ResponseEntity<ErrorResponseDTO> {
         log.debug("Received request for updating configuration")
         val errors = configurationService.updateConfiguration(UpdateConfigurationRequest(requestDTO.config))
         if (errors.isNotEmpty()) {
@@ -38,13 +40,22 @@ class ConfigurationController(
     }
 
     @PostMapping("/api/configuration/intervals/test")
-    fun testIntervalsConnection(@RequestBody requestDTO: IntervalsConnectionTestRequestDTO) =
-        configurationService.testIntervalsConnection(requestDTO.apiKey, requestDTO.athleteId)
+    fun testIntervalsConnection(
+        @RequestBody requestDTO: IntervalsConnectionTestRequestDTO,
+    ) = configurationService.testIntervalsConnection(requestDTO.apiKey, requestDTO.athleteId)
 
     @PostMapping("/api/configuration/trainer-road/test")
     fun testTrainerRoadConnection(
         @RequestBody requestDTO: PlatformConnectionTestRequestDTO,
     ) = configurationService.testTrainerRoadConnection(requestDTO.authCookie)
+
+    @PostMapping("/api/configuration/trainer-road/calendar/test")
+    fun testTrainerRoadCalendarConnection(
+        @RequestBody requestDTO: TrainerRoadCalendarTestRequestDTO,
+    ): ResponseEntity<Void> {
+        configurationService.testTrainerRoadCalendarConnection(requestDTO.calendarFeed)
+        return ResponseEntity.ok().build()
+    }
 
     @PostMapping("/api/configuration/training-peaks/test")
     fun testTrainingPeaksConnection(
@@ -52,15 +63,13 @@ class ConfigurationController(
     ) = configurationService.testTrainingPeaksConnection(requestDTO.authCookie)
 
     @GetMapping("/api/configuration/intervals-step-modifiers")
-    fun getIntervalsStepModifiers(): List<StepModifier> {
-        return StepModifier.entries
-    }
+    fun getIntervalsStepModifiers(): List<StepModifier> = StepModifier.entries
 
     @GetMapping("/api/configuration/platform")
-    fun getAllPlatformInfo() =
-        configurationService.platformInfo()
+    fun getAllPlatformInfo() = configurationService.platformInfo()
 
     @GetMapping("/api/configuration/{platform}")
-    fun getConfigurations(@PathVariable platform: Platform) =
-        configurationService.platformInfo(platform)
+    fun getConfigurations(
+        @PathVariable platform: Platform,
+    ) = configurationService.platformInfo(platform)
 }

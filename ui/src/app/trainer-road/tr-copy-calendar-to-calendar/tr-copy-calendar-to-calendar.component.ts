@@ -1,4 +1,4 @@
-import {Component, OnInit} from '@angular/core';
+import {Component, Input, OnInit} from '@angular/core';
 import {FormsModule, ReactiveFormsModule} from "@angular/forms";
 import {MatButtonModule} from "@angular/material/button";
 import {MatFormFieldModule} from "@angular/material/form-field";
@@ -40,10 +40,15 @@ import {
 })
 export class TrCopyCalendarToCalendarComponent implements OnInit {
   readonly Platform = Platform;
-  readonly directions = [
+  @Input() calendarFeed = false;
+  readonly apiDirections = [
     {title: "TrainerRoad -> TrainingPeaks", value: Platform.DIRECTION_TR_TP},
     {title: "TrainerRoad -> Intervals.icu", value: Platform.DIRECTION_TR_INT},
   ]
+  readonly calendarDirections = [
+    {title: "TrainerRoad calendar feed -> TrainingPeaks", value: {sourcePlatform: Platform.TRAINER_ROAD_CALENDAR.key, targetPlatform: Platform.TRAINING_PEAKS.key}},
+    {title: "TrainerRoad calendar feed -> Intervals.icu", value: {sourcePlatform: Platform.TRAINER_ROAD_CALENDAR.key, targetPlatform: Platform.INTERVALS.key}},
+  ];
   readonly trainingTypes = [
     {title: "Ride", value: "BIKE"},
     {title: "Virtual Ride", value: "VIRTUAL_BIKE"},

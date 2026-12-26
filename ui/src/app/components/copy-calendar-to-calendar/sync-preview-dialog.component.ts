@@ -113,10 +113,12 @@ export interface SyncPreview {
   sourcePlatform?: string;
   targetPlatform?: string;
   scheduling?: boolean;
+  feedScheduling?: boolean;
   scheduleTimezone?: string;
   allowCopyOnceSourceWrite?: boolean;
   copyOnceLookbackDays?: number;
   copyOnceLookaheadDays?: number;
+  trainingPeaksWarning?: string | null;
   previewActions: Array<{action: string, date: string, name: string, trainerRoadId?: string | null, sourcePlatform?: string | null, sourceId?: string | null, intervalsId: string | null, trainingPeaksId?: string | null, previousDate?: string | null, targetDate?: string | null, previousNoteDate?: string | null}>;
 }
 
@@ -180,11 +182,17 @@ export interface SyncPreview {
     }
   `],
   template: `
-    <h2 mat-dialog-title>{{data.scheduling ? 'Preview recurring Copy once' : 'Preview calendar sync'}}</h2>
+    <h2 mat-dialog-title>{{data.feedScheduling ? 'Preview recurring calendar sync' : data.scheduling ? 'Preview recurring Copy once' : 'Preview calendar sync'}}</h2>
     <mat-dialog-content>
       <p>{{data.startDate}} to {{data.endDate}}</p>
+      @if (data.trainingPeaksWarning) {
+        <p class="preview-note">{{data.trainingPeaksWarning}}</p>
+      }
       @if (data.scheduling) {
         <p>Creating this job does not sync now. Each run checks today in {{data.scheduleTimezone}}, including new workouts, until you delete the job. {{isTrainingPeaksToIntervalsCopyOnce ? 'If no external-ID match is found, a copy may be created again.' : 'Missing and uncertain copies are skipped.'}} Tracking codes and move notes are manual only.</p>
+      }
+      @if (data.feedScheduling) {
+        <p>Creating this job schedules today's sync. Each run checks the calendar again, so later changes may differ from this preview.</p>
       }
       @if (data.trainerRoadSyncMode === 'COPY_ONCE') {
         <p>{{copyOnceSearchDescription}} Copies outside this search window may be copied again.</p>
@@ -298,12 +306,16 @@ export interface SyncPreview {
         }
       }
       @if (data.unidentifiedActivityDates?.length) {
-        <p><strong>TrainerRoad activities without workout IDs were found on: {{data.unidentifiedActivityDates?.join(', ')}}.</strong> Please check manually.@if (data.trainerRoadSyncMode === 'MIRROR' && data.targetPlatform !== 'INTERVALS') { Marked destination workouts may be removed even if they correspond to these activities.}</p>
+        @if (data.sourcePlatform === 'TRAINER_ROAD_CALENDAR') {
+          <p><strong>Unrecognized calendar entries were found on: {{data.unidentifiedActivityDates?.join(', ')}}.</strong> Please check manually.</p>
+        } @else {
+          <p><strong>TrainerRoad activities without workout IDs were found on: {{data.unidentifiedActivityDates?.join(', ')}}.</strong> Please check manually.@if (data.trainerRoadSyncMode === 'MIRROR' && data.targetPlatform !== 'INTERVALS') { Marked destination workouts may be removed even if they correspond to these activities.}</p>
+        }
       }
       @if (data.filteredOut) {
         <p>Workouts filtered out by type: {{data.filteredOut}}</p>
       }
-      @if (hasChanges && !data.scheduling) {
+      @if (hasChanges && !data.scheduling && !data.feedScheduling) {
         <p>If the list of actions or, in Mirror mode, the dates requiring manual review change before confirmation, sync stops and you can preview again. This check does not compare every workout detail.</p>
         <p>If sync fails, some earlier changes may already have succeeded.</p>
       }
@@ -312,9 +324,9 @@ export interface SyncPreview {
       }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
-      <button mat-button [mat-dialog-close]="false" cdkFocusInitial>{{hasChanges || data.scheduling ? 'Cancel' : 'Close'}}</button>
-      @if (hasChanges || data.scheduling) {
-        <button mat-raised-button color="primary" [disabled]="isAddSelection && selectedAddCount === 0" [mat-dialog-close]="isAddSelection ? selectedAddResult : true">{{data.scheduling ? 'Create recurring job' : 'Sync workouts'}}</button>
+      <button mat-button [mat-dialog-close]="false" cdkFocusInitial>{{hasChanges || data.scheduling || data.feedScheduling ? 'Cancel' : 'Close'}}</button>
+      @if (hasChanges || data.scheduling || data.feedScheduling) {
+        <button mat-raised-button color="primary" [disabled]="isAddSelection && selectedAddCount === 0" [mat-dialog-close]="isAddSelection ? selectedAddResult : true">{{data.scheduling || data.feedScheduling ? 'Create recurring job' : 'Sync workouts'}}</button>
       }
     </mat-dialog-actions>
   `

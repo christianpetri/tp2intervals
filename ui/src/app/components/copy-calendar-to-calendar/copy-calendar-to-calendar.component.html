@@ -12,12 +12,13 @@
 
   <div *ngIf="isReconciliationSupported(direction.value)" class="sync-options">
     <p *ngIf="isTrainerRoadSource(direction.value)">Sync is one way, from TrainerRoad to TrainingPeaks or Intervals.icu. TrainerRoad's simulated plan may change and must cover the entire selected range.</p>
-    <p *ngIf="!isTrainerRoadSource(direction.value)">TrainingPeaks and Intervals.icu can sync in either direction. Each sync runs only in the selected direction.</p>
-    <p *ngIf="!isTrainerRoadSource(direction.value)" class="sync-hint">Choose a date range to sync. TrainingPeaks Basic accounts may have restrictions on future workouts.</p>
-    <p id="structured-sync-warning" class="sync-warning">
+    <p *ngIf="isCalendarFeedSource(direction.value)">Sync today's calendar-feed workouts in the selected direction. Copies are marked (from calendar). The feed has no workout power steps, and Fuelin recommendations may differ.</p>
+    <p *ngIf="!isTrainerRoadSource(direction.value) && !isCalendarFeedSource(direction.value)">TrainingPeaks and Intervals.icu can sync in either direction. Each sync runs only in the selected direction.</p>
+    <p *ngIf="!isTrainerRoadSource(direction.value) && !isCalendarFeedSource(direction.value)" class="sync-hint">Choose a date range to sync. TrainingPeaks Basic accounts may have restrictions on future workouts.</p>
+    <p *ngIf="!isCalendarFeedSource(direction.value)" id="structured-sync-warning" class="sync-warning">
       Supported workout steps can transfer in the selected direction. Conversion may approximate targets; missing or unsupported structures can prevent updates. Check the destination workout before syncing it to a device; device compatibility and execution are not guaranteed.
     </p>
-    <details class="sync-help">
+    <details *ngIf="!isCalendarFeedSource(direction.value)" class="sync-help">
       <summary>Sync path guidance and matching</summary>
       <p class="sync-hint" *ngIf="direction.value.targetPlatform === Platform.INTERVALS.key">Intervals.icu matches stable source event IDs, including moves across the selected range. Older markers may require manual review.</p>
       <p class="sync-hint" *ngIf="direction.value.targetPlatform !== Platform.INTERVALS.key">Workouts match by {{sourcePlatformTitle(direction.value)}} ID and date, not by name. A moved workout or changed ID may be treated as an addition and, in Mirror mode, a stale removal.</p>
@@ -58,7 +59,7 @@
     <p id="sync-mode-label">Sync behaviour</p>
     <p class="sync-hint">Choose how to sync workouts in the selected direction.</p>
     <mat-radio-group formControlName="trainerRoadSyncMode" (change)="syncModeChanged()" aria-labelledby="sync-mode-label" class="sync-mode-options">
-      <div class="sync-mode-option" [class.sync-mode-selected]="formGroup.value.trainerRoadSyncMode === 'ADD_MISSING'">
+      <div *ngIf="!isCalendarFeedSource(direction.value)" class="sync-mode-option" [class.sync-mode-selected]="formGroup.value.trainerRoadSyncMode === 'ADD_MISSING'">
         <mat-radio-button value="ADD_MISSING" aria-label="Add missing workouts (default)" aria-describedby="add-missing-description">
           <span class="sync-mode-title">Add missing workouts (default)</span>
           <span id="add-missing-description" class="sync-mode-description">Add missing workouts, including accidentally deleted copies. Choose which additions to sync in the preview. Existing matches are left alone; nothing is removed.</span>
@@ -89,19 +90,20 @@
       <div class="sync-mode-option" [class.sync-mode-selected]="formGroup.value.trainerRoadSyncMode === 'MIRROR'">
         <mat-radio-button value="MIRROR" [attr.aria-label]="isTrainerRoadSource(direction.value) ? 'Mirror current TR simulation' : 'Mirror selected source calendar'" aria-describedby="mirror-description">
           <span class="sync-mode-title">{{isTrainerRoadSource(direction.value) ? 'Mirror current TR simulation' : 'Mirror selected source calendar'}}</span>
-          <span id="mirror-description" class="sync-mode-description">Add missing workouts and update changed matches. {{direction.value.targetPlatform === Platform.INTERVALS.key ? 'Unverified stale events are skipped for review.' : 'Eligible stale workouts are removed.'}} Unchanged matches are left alone.</span>
+          <span id="mirror-description" class="sync-mode-description">Add missing workouts and update changed matches. {{isCalendarFeedSource(direction.value) || direction.value.targetPlatform === Platform.INTERVALS.key ? 'Unverified stale events are skipped for review.' : 'Eligible stale workouts are removed.'}} Unchanged matches are left alone.</span>
         </mat-radio-button>
         <div *ngIf="formGroup.value.trainerRoadSyncMode === 'MIRROR'" class="sync-mode-confirmation">
           <p *ngIf="isTrainerRoadSource(direction.value) && direction.value.targetPlatform === Platform.INTERVALS.key" class="sync-hint">For matches, Mirror compares the name, type and generated description, including workout steps. It also compares the TrainerRoad start time, or the default if no TrainerRoad time is set. If neither is set, Mirror keeps the existing Intervals.icu time when updating a match. Separately edited workout files and workout documents are not compared.</p>
           <p *ngIf="isTrainerRoadSource(direction.value) && direction.value.targetPlatform === Platform.TRAINING_PEAKS.key" class="sync-hint">Mirror compares the name, type, planned duration, load, description and workout steps. It also compares the TrainerRoad start time, or the default if no TrainerRoad time is set. If neither is set, Mirror keeps the existing TrainingPeaks planned time when updating a match. Mirror skips workouts marked completed, with actual data, or with missing or invalid required data, including the planned time field. It rechecks before an update or removal, but a concurrent completion may still race with a write.</p>
           <p *ngIf="!isTrainerRoadSource(direction.value)" class="sync-hint">Mirror skips duplicate IDs and ambiguous markers. It also protects TrainingPeaks workouts with recognized completion or actual data and Intervals.icu events reporting a paired activity. Not all completed workouts can be identified. Before changing or removing a TrainingPeaks workout, the app checks it again, but completion can still race with a write.</p>
+          <p *ngIf="isCalendarFeedSource(direction.value)" class="sync-hint">Only clearly marked calendar-feed copies are changed. An explicit calendar cancellation can remove a copy; a missing event alone is skipped for review. Existing TrainerRoad API syncs may create separate copies.</p>
           <p *ngIf="direction.value.sourcePlatform === Platform.TRAINING_PEAKS.key" class="sync-warning">Future TrainingPeaks calendar coverage has not been verified. Unverified stale Intervals.icu events are skipped for review.</p>
           <p *ngIf="direction.value.sourcePlatform === Platform.TRAINING_PEAKS.key && direction.value.targetPlatform === Platform.INTERVALS.key" class="sync-hint">Mirror skips an event with a raw numeric external ID unless its description also clearly identifies the same TrainingPeaks workout. Review unverified matches before making changes.</p>
           <p class="sync-warning">When syncing past dates, review the preview carefully. Not all completed or paired workouts can be identified, and Mirror may change or remove eligible workouts.</p>
-          <p class="sync-hint">Duplicate or ambiguous matches are skipped. {{direction.value.targetPlatform === Platform.INTERVALS.key ? 'Events with unverified source deletions are skipped.' : 'Events missing from the selected range may be removed.'}}</p>
-          <p id="mirror-risk-details" class="sync-hint">Mirror may overwrite {{targetPlatformTitle(direction.value)}} workouts with a clear {{sourcePlatformTitle(direction.value)}} ID, including manual edits and workouts not created by this app. {{direction.value.targetPlatform === Platform.INTERVALS.key ? 'Unverified stale events are not removed.' : 'Stale workouts may be removed on empty days or for unselected types.'}}</p>
+          <p *ngIf="!isCalendarFeedSource(direction.value)" class="sync-hint">Duplicate or ambiguous matches are skipped. {{direction.value.targetPlatform === Platform.INTERVALS.key ? 'Events with unverified source deletions are skipped.' : 'Events missing from the selected range may be removed.'}}</p>
+          <p id="mirror-risk-details" class="sync-hint">Mirror may overwrite {{targetPlatformTitle(direction.value)}} workouts with a clear {{sourcePlatformTitle(direction.value)}} ID, including manual edits and workouts not created by this app. {{isCalendarFeedSource(direction.value) || direction.value.targetPlatform === Platform.INTERVALS.key ? 'Unverified stale events are not removed.' : 'Stale workouts may be removed on empty days or for unselected types.'}}</p>
           <mat-checkbox formControlName="allowStaleRemoval" aria-describedby="mirror-risk-details">
-            I understand and allow Mirror to {{direction.value.targetPlatform === Platform.INTERVALS.key ? 'overwrite changed matches; unverified removals are skipped' : 'remove stale workouts and overwrite changed matches'}}.
+            I understand and allow Mirror to {{isCalendarFeedSource(direction.value) ? 'overwrite changed matches and remove explicitly cancelled copies' : direction.value.targetPlatform === Platform.INTERVALS.key ? 'overwrite changed matches; unverified removals are skipped' : 'remove stale workouts and overwrite changed matches'}}.
           </mat-checkbox>
           <p class="sync-warning" *ngIf="isMirrorBlocked()">Confirm to preview or schedule Mirror.</p>
         </div>
@@ -119,7 +121,7 @@
     </mat-form-field>
   </div>
 
-  <div *ngIf="isReconciliationSupported(direction.value)" class="sync-options">
+  <div *ngIf="isReconciliationSupported(direction.value) && !isCalendarFeedSource(direction.value)" class="sync-options">
     <mat-form-field class="form-field">
       <mat-label>One-time sync range</mat-label>
       <mat-select formControlName="horizon" (selectionChange)="applyHorizon()">
@@ -134,7 +136,7 @@
     </p>
   </div>
 
-  <div class="row" *ngIf="!isReconciliationSupported(direction.value) || formGroup.value.horizon === 'custom'">
+  <div class="row" *ngIf="!isCalendarFeedSource(direction.value) && (!isReconciliationSupported(direction.value) || formGroup.value.horizon === 'custom')">
     <mat-form-field class="form-field">
       <mat-label>One-time date range</mat-label>
       <mat-date-range-input
@@ -146,12 +148,8 @@
       <mat-date-range-picker #copyPlanDatePicker></mat-date-range-picker>
     </mat-form-field>
 
-    <i *ngIf="direction.value.targetPlatform === Platform.TRAINING_PEAKS.key && formGroup.controls['endDate'].value > tomorrowDate"
-       class="bi bi-exclamation-triangle-fill beta-icon"
-       matTooltip="TrainingPeaks Basic (free) accounts may not be able to plan future workouts, including tomorrow. TrainingPeaks Premium supports future planning."
-       matTooltipPosition="right"></i>
   </div>
-  <p *ngIf="isReconciliationSupported(direction.value) && direction.value.targetPlatform === Platform.TRAINING_PEAKS.key" class="sync-hint">TrainingPeaks Basic (free) accounts may not be able to plan future workouts, including tomorrow. TrainingPeaks Premium supports future planning.</p>
+  <p *ngIf="trainingPeaksRangeWarning as warning" class="sync-warning">{{warning}}</p>
 
   <div class="row" style="margin-bottom: 10px" *ngIf="!isReconciliationSupported(direction.value)">
     <mat-checkbox formControlName="skipSynced">
@@ -260,12 +258,13 @@
   <div class="action-button-section">
     <p>One-time sync</p>
     <p class="sync-hint" *ngIf="isReconciliationSupported(direction.value)">
-      Review the preview before confirming. Preview today and Preview tomorrow each use only that day, regardless of the selected range.
+      {{isCalendarFeedSource(direction.value) ? 'Review today’s preview before confirming.' : 'Review the preview before confirming. Preview today and Preview tomorrow each use only that day, regardless of the selected range.'}}
     </p>
     <div class="sync-action-buttons">
       <button
         mat-raised-button
         id="btn-confirm"
+        *ngIf="!isCalendarFeedSource(direction.value)"
         color="primary"
         type="button"
         [disabled]="formGroup.invalid || inProgress || isMirrorBlocked() || isCopyOnceOperationBlocked()"
@@ -284,6 +283,7 @@
       </button>
       <button
         mat-stroked-button
+        *ngIf="!isCalendarFeedSource(direction.value)"
         color="primary"
         type="button"
         [disabled]="formGroup.invalid || inProgress || isMirrorBlocked() || isCopyOnceOperationBlocked()"
@@ -337,11 +337,11 @@
       mat-raised-button
       color="primary"
       type="button"
-      [matTooltip]="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' ? 'Preview today before creating the recurring job.' : 'Runs for the current day without a preview. Jobs persist until deleted.'"
+      [matTooltip]="formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' || isCalendarFeedSource(direction.value) ? 'Preview today before creating the recurring job.' : 'Runs for the current day without a preview. Jobs persist until deleted.'"
       [disabled]="formGroup.invalid || inProgress || isMirrorBlocked() || isScheduleIntervalInvalid() || isCopyOnceOperationBlocked()"
       (click)="scheduleToday()"
     >
-      {{formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' ? 'Preview recurring job' : 'Create recurring job'}}
+      {{formGroup.value.trainerRoadSyncMode === 'COPY_ONCE' || isCalendarFeedSource(direction.value) ? 'Preview recurring job' : 'Create recurring job'}}
     </button>
     <i class="bi bi-stars beta-icon"
        matTooltip="Beta feature"

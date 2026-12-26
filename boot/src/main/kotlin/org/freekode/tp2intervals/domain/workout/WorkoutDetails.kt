@@ -1,10 +1,9 @@
 package org.freekode.tp2intervals.domain.workout
 
-import java.io.Serializable
-import java.time.Duration
-import java.time.LocalDate
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.TrainingType
+import java.io.Serializable
+import java.time.Duration
 
 data class WorkoutDetails(
     val type: TrainingType,
@@ -14,8 +13,8 @@ data class WorkoutDetails(
     val load: Int?,
     val externalData: ExternalData,
     val attachments: List<Attachment> = listOf(),
+    val calendarMetrics: CalendarMetrics? = null,
 ) : Serializable {
-
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (javaClass != other?.javaClass) return false
@@ -28,6 +27,12 @@ data class WorkoutDetails(
 
         return true
     }
+
+    data class CalendarMetrics(
+        val tss: Double? = null,
+        val intensityFactor: Double? = null,
+        val energyKj: Double? = null,
+    ) : Serializable
 
     override fun hashCode(): Int {
         var result = name.hashCode()

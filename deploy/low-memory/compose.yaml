@@ -1,0 +1,17 @@
+services:
+  app:
+    image: ghcr.io/christianpetri/tp2intervals-test:test-534934db9baa-51398579333
+    mem_limit: 512m
+    memswap_limit: 512m
+    environment:
+      JAVA_TOOL_OPTIONS: "-Xms32m -Xmx128m -XX:MaxMetaspaceSize=160m -XX:ReservedCodeCacheSize=48m -Xss512k -XX:+UseSerialGC -XX:+ExitOnOutOfMemoryError"
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "2"
+      SERVER_TOMCAT_THREADS_MAX: "10"
+      SERVER_TOMCAT_THREADS_MIN_SPARE: "2"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - app-data:/data
+
+volumes:
+  app-data:

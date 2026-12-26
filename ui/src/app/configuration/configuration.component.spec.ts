@@ -9,6 +9,29 @@ import {canActivateHome} from 'app/home/can-activate-home';
 import {ConfigurationComponent} from './configuration.component';
 
 describe('ConfigurationComponent', () => {
+  it('displays the TrainingPeaks tier and timezone returned by the connection test', () => {
+    const client = {
+      getConfig: () => of(new ConfigData({'training-peaks.auth-cookie': 'Production_tpAuth=test'})),
+      testTrainingPeaksConnection: () => of({
+        tokenValid: true, username: 'Example', isAthlete: true, isPremium: false, timeZone: 'Europe/Zurich',
+      }),
+    };
+    TestBed.configureTestingModule({
+      imports: [ConfigurationComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: client},
+        {provide: NotificationService, useValue: {success: () => {}}},
+        {provide: Router, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(ConfigurationComponent);
+    fixture.detectChanges();
+    fixture.componentInstance.testTrainingPeaksConnection();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Account tier: Basic. Timezone: Europe/Zurich.');
+    fixture.destroy();
+  });
+
   it('saves TrainerRoad and TrainingPeaks without Intervals credentials, but rejects a partial pair', () => {
     const client = {
       getConfig: () => of(new ConfigData({
@@ -33,8 +56,12 @@ describe('ConfigurationComponent', () => {
     const form = fixture.componentInstance.formGroup;
     expect(form.controls['trainer-road.remove-html-tags'].value).toBeFalse();
     expect(fixture.nativeElement.textContent).toContain('Remove HTML tags from description (recommended)');
+    const calendarInput = fixture.nativeElement.querySelector('input[formControlName="trainer-road.calendar-feed"]') as HTMLInputElement;
+    expect(calendarInput.type).toBe('password');
+    expect(fixture.nativeElement.textContent).toContain('Use the separate calendar feed sync');
     form.patchValue({
       'trainer-road.auth-cookie': 'SharedTrainerRoadAuth=test',
+      'trainer-road.calendar-feed': 'calendar-code',
       'training-peaks.auth-cookie': 'Production_tpAuth=test',
       'generic.scheduler-timezone': 'Europe/Zurich',
     });
@@ -44,6 +71,7 @@ describe('ConfigurationComponent', () => {
     save.click();
     expect(client.updateConfig.calls.mostRecent().args[0].config['intervals.api-key']).toBeNull();
     expect(client.updateConfig.calls.mostRecent().args[0].config['intervals.athlete-id']).toBeNull();
+    expect(client.updateConfig.calls.mostRecent().args[0].config['trainer-road.calendar-feed']).toBe('calendar-code');
     expect(client.updateConfig.calls.mostRecent().args[0].config['generic.scheduler-timezone']).toBe('Europe/Zurich');
 
     form.controls['intervals.api-key'].setValue('key');
@@ -98,6 +126,45 @@ describe('ConfigurationComponent', () => {
       .toContain('Connection verified — Intervals.icu account: Example Athlete.');
     component.testIntervalsConnection();
     expect(component.intervalsTestResult).toBe('Connection verified.');
+    expect(client.updateConfig).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('tests the entered calendar link without saving and ignores stale responses', () => {
+    const pending = new Subject<void>();
+    const client = {
+      getConfig: () => of(new ConfigData({'trainer-road.calendar-feed': 'old-code'})),
+      testTrainerRoadCalendarConnection: jasmine.createSpy().and.returnValues(
+        pending,
+        throwError(() => ({error: {message: 'Calendar connection failed with HTTP 403.'}})),
+        of(void 0),
+      ),
+      updateConfig: jasmine.createSpy(),
+    };
+    TestBed.configureTestingModule({
+      imports: [ConfigurationComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: client},
+        {provide: NotificationService, useValue: {}},
+        {provide: Router, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(ConfigurationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.testTrainerRoadCalendarConnection();
+    expect(client.testTrainerRoadCalendarConnection).toHaveBeenCalledOnceWith('old-code');
+    expect(component.calendarTestInProgress).toBeTrue();
+    component.formGroup.controls['trainer-road.calendar-feed'].setValue('new-code');
+    pending.next();
+    expect(component.calendarTestResult).toBeNull();
+    expect(component.calendarTestInProgress).toBeFalse();
+    component.testTrainerRoadCalendarConnection();
+    expect(component.calendarTestResult).toBe('Calendar connection failed with HTTP 403.');
+    expect(component.calendarTestSucceeded).toBeFalse();
+    component.testTrainerRoadCalendarConnection();
+    expect(component.calendarTestResult).toContain('Calendar connection verified.');
+    expect(component.calendarTestSucceeded).toBeTrue();
     expect(client.updateConfig).not.toHaveBeenCalled();
     fixture.destroy();
   });
