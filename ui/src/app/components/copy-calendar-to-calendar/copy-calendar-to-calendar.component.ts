@@ -147,7 +147,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
     })
     this.formGroup = this.getFormGroup();
     this.setDefaultScheduleInterval()
-    if (this.isReconciliationSupported(this.formGroup.value.direction)) {
+    if (this.isReconciliationSupported(this.formGroup.value.direction) && !this.isCalendarFeedSource(this.formGroup.value.direction)) {
       this.applyHorizon();
     }
     this.copyOnceSettingsForm = this.getCopyOnceSettingsForm();
@@ -236,6 +236,18 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
   }
 
   today() {
+    const direction = this.formGroup.value.direction
+    if (this.isCalendarFeedSource(direction)) {
+      this.inProgress = true
+      this.workoutClient.calendarFeedToday(direction.targetPlatform).subscribe({
+        next: date => this.copyWorkoutsForOneDay(date),
+        error: error => {
+          this.inProgress = false
+          this.notificationService.error(error?.error?.message || "Could not determine today's calendar date.")
+        },
+      })
+      return
+    }
     this.copyWorkoutsForOneDay(formatDate(this.todayDate));
   }
 
@@ -294,7 +306,22 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
               ),
             ),
           )
-        : of(null)),
+        : this.isCalendarFeedSource(direction)
+          ? this.workoutClient.calendarFeedToday(direction.targetPlatform).pipe(
+              switchMap(date => this.workoutClient.previewCalendarToCalendar(
+                date, date, trainingTypes, skipSynced,
+                defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction,
+              )),
+              switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {
+                ...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform,
+                targetPlatform: direction.targetPlatform, feedScheduling: true,
+              }}).afterClosed().pipe(filter(confirmed => confirmed === true), map(() => null))),
+              catchError(error => {
+                this.notificationService.error(error?.error?.message || "Could not preview today's calendar feed.")
+                return EMPTY
+              }),
+            )
+          : of(null)),
       switchMap(token => this.workoutClient.scheduleCopyCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, intervalMinutes, token)),
       tap(() => this.notificationService.success('Scheduled sync job')),
       switchMap(() => this.loadScheduleRequests().pipe(
@@ -388,6 +415,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
       ? this.workoutClient.previewCalendarToCalendar(startDate, endDate, trainingTypes, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, direction, copyOnceMoveNotes).pipe(
           switchMap(preview => this.dialog.open(SyncPreviewDialogComponent, {data: {
             ...preview, trainerRoadSyncMode, sourcePlatform: direction.sourcePlatform, targetPlatform: direction.targetPlatform,
+            trainingPeaksWarning: this.trainingPeaksWarning(direction, endDate),
             allowCopyOnceSourceWrite,
             copyOnceLookbackDays: this.copyOnceSettingsForm.controls[COPY_ONCE_LOOKBACK_DAYS_KEY].value ?? 90,
             copyOnceLookaheadDays: this.copyOnceSettingsForm.controls[COPY_ONCE_LOOKAHEAD_DAYS_KEY].value ?? 90,
@@ -406,14 +434,44 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
         `<br>${escapeHtml(workout.date)} - ${escapeHtml(workout.name)}`
       ).join('');
       this.notificationService.success(
-        `Copied: ${response.copied}${trainerRoadSyncMode === 'COPY_ONCE' ? `<br>Existing matches recorded: ${response.adopted ?? 0}<br>Workout dates saved locally: ${response.trackedDates ?? 0}<br>Move notes written: ${response.moveNotes ?? 0}` : ''}<br>${trainerRoadSyncMode === 'ADD_MISSING' ? 'Existing matches (not checked for changes)' : trainerRoadSyncMode === 'MIRROR' ? 'Unchanged matches' : 'Already synced'}: ${response.alreadySynced}${matches}${trainerRoadSyncMode ? `<br>Updated: ${response.updated}<br>Removed: ${response.removed}${response.skipped ? `<br>Skipped: ${response.skipped} (review manually)` : ''}` : ''}${response.unidentifiedActivityDates?.length ? `<br>Activities without workout IDs on ${response.unidentifiedActivityDates.join(', ')} require manual review.${trainerRoadSyncMode === 'MIRROR' && direction.targetPlatform !== Platform.INTERVALS.key ? ' Marked workouts may have been removed even if they correspond to these activities.' : ''}` : ''}<br>Filtered out by workout type: ${response.filteredOut}<br>From ${response.startDate} to ${response.endDate}`)
+        `Copied: ${response.copied}${trainerRoadSyncMode === 'COPY_ONCE' ? `<br>Existing matches recorded: ${response.adopted ?? 0}<br>Workout dates saved locally: ${response.trackedDates ?? 0}<br>Move notes written: ${response.moveNotes ?? 0}` : ''}<br>${trainerRoadSyncMode === 'ADD_MISSING' ? 'Existing matches (not checked for changes)' : trainerRoadSyncMode === 'MIRROR' ? 'Unchanged matches' : 'Already synced'}: ${response.alreadySynced}${matches}${trainerRoadSyncMode ? `<br>Updated: ${response.updated}<br>Removed: ${response.removed}${response.skipped ? `<br>Skipped: ${response.skipped} (review manually)` : ''}` : ''}${response.unidentifiedActivityDates?.length ? `<br>${this.isCalendarFeedSource(direction) ? 'Unrecognized calendar entries' : 'Activities without workout IDs'} on ${response.unidentifiedActivityDates.join(', ')} require manual review.${!this.isCalendarFeedSource(direction) && trainerRoadSyncMode === 'MIRROR' && direction.targetPlatform !== Platform.INTERVALS.key ? ' Marked workouts may have been removed even if they correspond to these activities.' : ''}` : ''}<br>Filtered out by workout type: ${response.filteredOut}<br>From ${response.startDate} to ${response.endDate}`)
     })
   }
 
   isReconciliationSupported(direction: {sourcePlatform: string, targetPlatform: string}): boolean {
-    return (direction?.sourcePlatform === Platform.TRAINER_ROAD.key &&
+    return ([Platform.TRAINER_ROAD.key, Platform.TRAINER_ROAD_CALENDAR.key].includes(direction?.sourcePlatform) &&
       [Platform.INTERVALS.key, Platform.TRAINING_PEAKS.key].includes(direction?.targetPlatform)) ||
       this.isIntervalsTrainingPeaksPair(direction)
+  }
+
+  trainingPeaksWarning(direction: CalendarDirection, endDate: string | null, now: Date = new Date()): string | null {
+    if (direction?.targetPlatform !== Platform.TRAINING_PEAKS.key || !endDate) return null
+    const info = this.platformsInfo?.[Platform.TRAINING_PEAKS.key]
+    if (info?.isPremium === true) return null
+    if (info?.isPremium !== false || typeof info.timeZone !== 'string' || !info.timeZone) {
+      return 'TrainingPeaks account tier or timezone is unavailable. Test the connection; future workout limits may apply.'
+    }
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: info.timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts(now)
+      const value = (type: string) => Number(parts.find(part => part.type === type)?.value)
+      const today = new Date(Date.UTC(value('year'), value('month') - 1, value('day'))).toISOString().slice(0, 10)
+      return endDate > today
+        ? `TrainingPeaks Basic may reject workouts after ${today} (today in ${info.timeZone}). The cutoff is unverified; review the preview before syncing.`
+        : null
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      return 'TrainingPeaks timezone is invalid or unsupported. Test the connection; future workout limits may apply.'
+    }
+  }
+
+  get trainingPeaksRangeWarning(): string | null {
+    const direction = this.formGroup?.value.direction
+    const date = this.isCalendarFeedSource(direction) ? this.todayDate : this.formGroup?.controls['endDate']?.value
+    return date instanceof Date && !isNaN(date.getTime())
+      ? this.trainingPeaksWarning(direction, formatDate(date))
+      : null
   }
 
   isIntervalsTrainingPeaksPair(direction: {sourcePlatform: string, targetPlatform: string}): boolean {
@@ -423,6 +481,10 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
 
   isTrainerRoadSource(direction: {sourcePlatform: string}): boolean {
     return direction?.sourcePlatform === Platform.TRAINER_ROAD.key
+  }
+
+  isCalendarFeedSource(direction: {sourcePlatform: string}): boolean {
+    return direction?.sourcePlatform === Platform.TRAINER_ROAD_CALENDAR.key
   }
 
   sourcePlatformTitle(direction: {sourcePlatform: string}): string {
@@ -454,12 +516,15 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
 
   directionChanged(): void {
     this.formGroup.patchValue({allowStaleRemoval: false, copyOnceMoveNotes: false, allowCopyOnceSourceWrite: false})
+    if (this.isCalendarFeedSource(this.formGroup.value.direction)) {
+      this.formGroup.patchValue({trainerRoadSyncMode: 'MIRROR'})
+    }
     if (!this.isIntervalsTrainingPeaksPair(this.formGroup.value.direction) &&
       this.formGroup.value.trainerRoadSyncMode === 'COPY_ONCE') {
       this.formGroup.patchValue({trainerRoadSyncMode: 'ADD_MISSING'})
     }
     this.setDefaultScheduleInterval()
-    if (this.isReconciliationSupported(this.formGroup.value.direction)) this.applyHorizon()
+    if (this.isReconciliationSupported(this.formGroup.value.direction) && !this.isCalendarFeedSource(this.formGroup.value.direction)) this.applyHorizon()
   }
 
   private setDefaultScheduleInterval(): void {
@@ -482,7 +547,7 @@ export class CopyCalendarToCalendarComponent implements OnInit, OnDestroy {
       startDate: [this.todayDate, Validators.required],
       endDate: [this.tomorrowDate, Validators.required],
       skipSynced: [true, Validators.required],
-      trainerRoadSyncMode: ['ADD_MISSING', Validators.required],
+      trainerRoadSyncMode: [this.isCalendarFeedSource(this.directions[0].value) ? 'MIRROR' : 'ADD_MISSING', Validators.required],
       allowStaleRemoval: [false],
       copyOnceMoveNotes: [false],
       allowCopyOnceSourceWrite: [false],

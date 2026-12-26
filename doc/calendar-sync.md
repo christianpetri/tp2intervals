@@ -231,7 +231,15 @@ each workout before changing it. The provider does not offer verified atomic con
 a workout completed between that check and the write could still be changed. Future writes may require
 TrainingPeaks Premium.
 TrainingPeaks reconciliation uses unofficial API endpoints; planned time writes, update and create
-responses have not been verified against a disposable account.
+responses have not been verified against a disposable account. In one limited direct-API test on a
+Basic account, test workouts for yesterday, today, tomorrow and eight days earlier were created,
+updated and deleted; creation two days ahead returned HTTP 402. This did not test the full sync,
+the midnight cutoff, completed workouts or other accounts. Separate single-workout Add missing
+syncs in each direction with an Intervals.icu test account succeeded and did not propose additions
+on repeat previews. Both directions were repeated after the workout-list migration to v7 using
+one disposable swim workout per direction, with exact-add previews and verified cleanup. Mirror and
+scheduling were not covered by those tests.
+Do not rely on tomorrow being accepted.
 TrainerRoad descriptions are copied to Intervals.icu and TrainingPeaks with an appended ID marker. If a description conflicts
 with that marker, syncing fails rather than creating a workout that cannot be reliably matched.
 When copying a TrainingPeaks workout with a TrainerRoad marker to Intervals.icu, both IDs share one

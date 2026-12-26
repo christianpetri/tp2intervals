@@ -34,7 +34,22 @@ class CatchFeignExceptionAspectTest {
         assertEquals("HTTP request failed with status 500", invokeFailure("trainingPeaks", 500).message)
     }
 
-    private fun invokeFailure(methodName: String, status: Int): PlatformException {
+    @Test
+    fun `reports provider connectivity failures without claiming an authentication failure`() {
+        assertEquals(
+            "Could not reach TrainingPeaks. Check your network connection and try again.",
+            invokeFailure("trainingPeaks", -1).message,
+        )
+        assertEquals(
+            "Could not reach Intervals.icu. Check your network connection and try again.",
+            invokeFailure("intervals", -1).message,
+        )
+    }
+
+    private fun invokeFailure(
+        methodName: String,
+        status: Int,
+    ): PlatformException {
         val joinPoint = mock(ProceedingJoinPoint::class.java)
         val signature = mock(MethodSignature::class.java)
         val exception = mock(FeignException::class.java)

@@ -5,4 +5,5 @@ data class TrainingPeaksConnectionTestResponse(
     val username: String? = null,
     val isAthlete: Boolean? = null,
     val isPremium: Boolean? = null,
+    val timeZone: String? = null,
 )

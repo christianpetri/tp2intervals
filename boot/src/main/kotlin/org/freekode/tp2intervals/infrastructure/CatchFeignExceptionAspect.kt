@@ -38,6 +38,8 @@ class CatchFeignExceptionAspect {
             )
             val message =
                 when {
+                    e.status() == -1 ->
+                        "Could not reach ${platform.title}. Check your network connection and try again."
                     e.status() == HttpStatus.FORBIDDEN.value() || e.status() == HttpStatus.UNAUTHORIZED.value() ->
                         "Access denied"
                     platform == Platform.TRAINING_PEAKS && e.status() == HttpStatus.PAYMENT_REQUIRED.value() ->

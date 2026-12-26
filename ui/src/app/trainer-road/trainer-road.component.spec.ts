@@ -32,8 +32,13 @@ describe('TrainerRoadComponent', () => {
 
     expect(libraryClient.getLibraries).not.toHaveBeenCalled();
     const headers = fixture.nativeElement.querySelectorAll('mat-expansion-panel-header') as NodeListOf<HTMLElement>;
-    headers[1].click();
+    const libraryHeader = Array.from(headers).find(
+      header => header.querySelector('mat-panel-title')?.textContent?.trim() === 'Copy workout',
+    );
+    expect(libraryHeader).toBeDefined();
+    libraryHeader?.click();
     fixture.detectChanges();
+    expect(libraryHeader?.getAttribute('aria-expanded')).toBe('true');
     expect(libraryClient.getLibraries).toHaveBeenCalledOnceWith(Platform.INTERVALS.key);
     libraries.next([]);
     libraries.complete();

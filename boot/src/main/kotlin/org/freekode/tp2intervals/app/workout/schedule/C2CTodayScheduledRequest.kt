@@ -28,24 +28,30 @@ data class C2CTodayScheduledRequest(
     val copyOncePreviewToken: String? = null,
     val copyOnceSourceAccount: String? = null,
     val copyOnceTargetAccount: String? = null,
+    val calendarFeedSourceAccount: String? = null,
+    val calendarFeedTargetAccount: String? = null,
 ) : Schedulable {
-    fun forToday(date: LocalDate = LocalDate.now()) = CopyFromCalendarToCalendarRequest(
-        date,
-        date,
-        types,
-        skipSynced,
-        sourcePlatform,
-        targetPlatform,
-        defaultStartTime,
-        refreshSynced,
-        removeStaleTrainerRoad,
-        trainerRoadSyncMode,
-        allowStaleRemoval,
-    )
+    fun forToday(date: LocalDate = LocalDate.now()) =
+        CopyFromCalendarToCalendarRequest(
+            date,
+            date,
+            types,
+            skipSynced,
+            sourcePlatform,
+            targetPlatform,
+            defaultStartTime,
+            refreshSynced,
+            removeStaleTrainerRoad,
+            trainerRoadSyncMode,
+            allowStaleRemoval,
+        )
 }
 
 class IntervalMinutesDeserializer : JsonDeserializer<Int>() {
-    override fun deserialize(parser: JsonParser, context: DeserializationContext): Int {
+    override fun deserialize(
+        parser: JsonParser,
+        context: DeserializationContext,
+    ): Int {
         if (parser.currentToken != JsonToken.VALUE_NUMBER_INT) {
             return context.reportInputMismatch(Int::class.java, "Sync interval must be a whole number of minutes")
         }

@@ -11,6 +11,141 @@ import {Platform} from 'infrastructure/platform';
 import {CopyCalendarToCalendarComponent, ScheduleConflictDialogComponent} from './copy-calendar-to-calendar.component';
 
 describe('Mirror confirmation', () => {
+  it('warns for Basic dates after today in the TrainingPeaks timezone', () => {
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {}})}},
+        {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'Intervals to TrainingPeaks', value: Platform.DIRECTION_INT_TP}];
+    fixture.detectChanges();
+    const now = new Date('2026-03-29T22:30:00Z');
+    component.platformsInfo = {TRAINING_PEAKS: {isPremium: false, timeZone: 'Europe/Zurich'}};
+    expect(component.trainingPeaksWarning(Platform.DIRECTION_INT_TP, '2026-03-30', now)).toBeNull();
+    expect(component.trainingPeaksWarning(Platform.DIRECTION_INT_TP, '2026-03-31', now))
+      .toContain('after 2026-03-30');
+    expect(component.trainingPeaksWarning(Platform.DIRECTION_INT_TP, '2026-04-01', now))
+      .toContain('after 2026-03-30');
+    expect(component.trainingPeaksWarning(Platform.DIRECTION_INT_TP, '2026-03-30', new Date('2026-03-29T21:30:00Z')))
+      .toContain('after 2026-03-29');
+    expect(component.trainingPeaksWarning(Platform.DIRECTION_TP_INT, '2026-04-01', now)).toBeNull();
+    component.platformsInfo.TRAINING_PEAKS.isPremium = true;
+    expect(component.trainingPeaksWarning(Platform.DIRECTION_INT_TP, '2026-04-01', now)).toBeNull();
+    component.platformsInfo.TRAINING_PEAKS = {isPremium: false, timeZone: 'bad-zone'};
+    expect(component.trainingPeaksWarning(Platform.DIRECTION_INT_TP, '2026-04-01', now)).toContain('timezone is invalid');
+    component.platformsInfo.TRAINING_PEAKS = {isPremium: false};
+    expect(component.trainingPeaksWarning(Platform.DIRECTION_INT_TP, '2026-04-01', now)).toContain('tier or timezone is unavailable');
+    fixture.destroy();
+  });
+
+  it('passes the Basic date warning to the confirmation preview', () => {
+    const dialog = {open: jasmine.createSpy().and.returnValue({afterClosed: () => of(false)})};
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {
+          getAllPlatformInfo: () => of({TRAINING_PEAKS: {isPremium: false, timeZone: 'Europe/Zurich'}}),
+          getConfig: () => of({config: {}}),
+        }},
+        {provide: WorkoutClient, useValue: {
+          getScheduleRequests: () => of([]),
+          previewCalendarToCalendar: () => of({previewActions: [], unidentifiedActivityDates: []}),
+        }},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: dialog},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'TrainerRoad to TrainingPeaks', value: Platform.DIRECTION_TR_TP}];
+    fixture.detectChanges();
+    component.formGroup.patchValue({horizon: 'custom', startDate: new Date(2099, 0, 1), endDate: new Date(2099, 0, 2)});
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('TrainingPeaks Basic may reject workouts');
+    component.submit();
+    expect(dialog.open.calls.mostRecent().args[1].data.trainingPeaksWarning)
+      .toContain('TrainingPeaks Basic may reject workouts');
+    fixture.destroy();
+  });
+
+  it('offers only today and mirror for the TrainerRoad calendar feed', () => {
+    const workoutClient = {
+      getScheduleRequests: () => of([]),
+      calendarFeedToday: () => of('2026-12-27'),
+      previewCalendarToCalendar: jasmine.createSpy().and.returnValue(of({previewActions: [], unidentifiedActivityDates: []})),
+    };
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {}})}},
+        {provide: WorkoutClient, useValue: workoutClient},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: {open: () => ({afterClosed: () => of(false)})}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    const direction = {sourcePlatform: Platform.TRAINER_ROAD_CALENDAR.key, targetPlatform: Platform.TRAINING_PEAKS.key};
+    component.directions = [{title: 'Calendar to TrainingPeaks', value: direction}];
+    fixture.detectChanges();
+    expect(component.formGroup.value.trainerRoadSyncMode).toBe('MIRROR');
+    expect(fixture.nativeElement.textContent).toContain('Preview today');
+    expect(fixture.nativeElement.textContent).not.toContain('Preview tomorrow');
+    expect(fixture.nativeElement.textContent).not.toContain('Add missing workouts (default)');
+    expect(fixture.nativeElement.querySelector('[formControlName="defaultStartTime"]')).not.toBeNull();
+    component.formGroup.patchValue({allowStaleRemoval: true, defaultStartTime: '19:00'});
+    component.today();
+    const args = workoutClient.previewCalendarToCalendar.calls.mostRecent().args;
+    expect(args[0]).toBe('2026-12-27');
+    expect(args[1]).toBe('2026-12-27');
+    expect(args[4]).toBe('19:00');
+    expect(args[5]).toBe('MIRROR');
+    expect(args[7]).toEqual(direction);
+    fixture.destroy();
+  });
+
+  it('previews the calendar feed before creating a recurring job', () => {
+    let confirmed = false;
+    const workoutClient = {
+      getScheduleRequests: () => of([]),
+      calendarFeedToday: () => of('2026-12-27'),
+      previewCalendarToCalendar: jasmine.createSpy().and.returnValue(of({previewActions: [], unidentifiedActivityDates: []})),
+      scheduleCopyCalendarToCalendar: jasmine.createSpy().and.returnValue(of({})),
+    };
+    const dialog = {open: jasmine.createSpy().and.callFake(() => ({afterClosed: () => of(confirmed)}))};
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {}})}},
+        {provide: WorkoutClient, useValue: workoutClient},
+        {provide: NotificationService, useValue: {success: () => {}}},
+        {provide: MatDialog, useValue: dialog},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    const component = fixture.componentInstance;
+    component.directions = [{title: 'Calendar to TrainingPeaks', value: {
+      sourcePlatform: Platform.TRAINER_ROAD_CALENDAR.key, targetPlatform: Platform.TRAINING_PEAKS.key,
+    }}];
+    fixture.detectChanges();
+    component.formGroup.patchValue({allowStaleRemoval: true});
+    component.scheduleToday();
+    expect(workoutClient.previewCalendarToCalendar).toHaveBeenCalled();
+    expect(workoutClient.scheduleCopyCalendarToCalendar).not.toHaveBeenCalled();
+    confirmed = true;
+    component.scheduleToday();
+    expect(workoutClient.scheduleCopyCalendarToCalendar).toHaveBeenCalledTimes(1);
+    expect(workoutClient.previewCalendarToCalendar.calls.mostRecent().args[0]).toBe('2026-12-27');
+    expect(dialog.open.calls.mostRecent().args[1].data.feedScheduling).toBeTrue();
+    fixture.destroy();
+  });
+
   it('places workout types before the one-time range controls in each sync mode', () => {
     TestBed.configureTestingModule({
       imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
@@ -309,7 +444,7 @@ describe('Mirror confirmation', () => {
     fixture.componentInstance.directionChanged();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('#structured-sync-warning').textContent).toContain('device compatibility and execution are not guaranteed');
-    expect(fixture.nativeElement.textContent).toContain('TrainingPeaks Basic (free) accounts may not be able to plan future workouts, including tomorrow');
+    expect(fixture.nativeElement.textContent).toContain('TrainingPeaks account tier or timezone is unavailable');
     expect(fixture.nativeElement.textContent).toContain('Choose a date range to sync');
     expect(fixture.nativeElement.textContent).toContain('Choose how to sync workouts in the selected direction.');
     expect(fixture.componentInstance.scheduleIntervalPreset.value).toBe('60');
@@ -755,7 +890,7 @@ describe('Mirror confirmation', () => {
     expect(fixture.componentInstance.isReconciliationSupported(Platform.DIRECTION_TR_TP)).toBeTrue();
     expect(fixture.componentInstance.isMirrorBlocked()).toBeTrue();
     expect(fixture.nativeElement.textContent).toContain('a concurrent completion may still race');
-    expect(fixture.nativeElement.textContent).toContain('TrainingPeaks Premium');
+    expect(fixture.nativeElement.textContent).toContain('TrainingPeaks account tier or timezone is unavailable');
     expect(fixture.nativeElement.textContent).toContain('keeps the existing TrainingPeaks planned time');
     expect(fixture.nativeElement.textContent).not.toContain('Not used when syncing to TrainingPeaks');
     fixture.destroy();

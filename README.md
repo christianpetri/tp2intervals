@@ -102,10 +102,49 @@ Another guide is [available here](https://forum.intervals.icu/t/implemented-push
 <img src="https://github.com/freekode/tp2intervals/blob/main/docs/tp_guide.png?raw=true">
 
 ### TrainerRoad
-Configuration is very similar to TrainingPeaks. Copy all cookies from request `https://tpapi.trainingpeaks.com/users/v3/token` and put it on Configuration page.
+Configuration is very similar to TrainingPeaks. Copy the cookies from a TrainerRoad request such as
+`https://www.trainerroad.com/app/api/member-info` and put them on the Configuration page.
 The app automatically will remove redundant parts and only require cookie will remain. Follow guide below how to do that.
 
-Cookie `SharedTrainerRoadAuth` (key and value, smth like `SharedTrainerRoadAuth=very_long_string`) is required for the app.
+Cookie `SharedTrainerRoadAuth` (key and value, smth like `SharedTrainerRoadAuth=very_long_string`) is required for the TrainerRoad API features.
+
+The Configuration page can also save a private TrainerRoad calendar URL or code,
+stored alongside other credentials. Test calendar connection checks the entered
+value without saving it. The separate **Sync TrainerRoad calendar feed** option
+does not require the TrainerRoad API cookie.
+
+Calendar-feed sync mirrors today only to one destination per job. Manual
+previews and recurring jobs use the server-resolved scheduler date and timezone,
+so a browser in a different timezone still previews the date the job will sync.
+Preview before syncing or scheduling; recurring jobs use the existing interval
+and run only while the app is running. An event's time takes precedence
+over the optional default start time. With neither, an existing destination time
+is preserved on updates; new Intervals.icu events default to midnight, while
+TrainingPeaks events have no planned time. Calendar copies are marked `(from calendar)`
+and use identities separate from the TrainerRoad API sync, which may therefore
+create a second copy if both sources target the same calendar.
+TrainingPeaks matching only checks today's events, so moving a previously synced
+workout to another date may leave the old copy and create a second one.
+
+The feed does not include power steps. Duration and planned load are copied when
+available. Decimal TSS, IF and kJ are sent to TrainingPeaks when present;
+Intervals.icu receives TSS rounded to an integer. The internal TrainingPeaks API
+accepted these fields in one Basic-account test; Premium has not been tested.
+When the feed has no TSS, mirror updates retain the destination's planned load.
+Calendar-feed updates retain linked identities and reject conflicts. Mirror updates
+also retain copy-tracking records and reject malformed records.
+Fueling recommendations may differ from a structured workout; these fields have
+not been shown to affect Fuelin comment write-back.
+TrainingPeaks account tier and timezone are provider-reported and cached. A
+successful TrainingPeaks connection test clears the saved account's cached
+details; testing a different cookie does not save it. For a Basic account, the
+sync screen warns when the selected range extends past today in the reported
+TrainingPeaks timezone. The provider's exact cutoff is unverified; the warning
+does not prevent a sync. The calendar-feed sync remains today-only.
+Unrecognized events are reported for review. Mirror updates marked copies and
+removes them for explicit cancellations; absence from the feed alone does not
+prove deletion and is skipped for review. Completed or paired workouts are
+protected when identifiable, but a completion can race with a write.
 
 Removing HTML tags from TrainerRoad descriptions is recommended and enabled by default for new configurations.
 Existing settings are preserved. This can prevent repeated updates when TrainingPeaks changes HTML formatting.
@@ -159,6 +198,22 @@ To use `http://localhost:9090` instead, change the port mapping to
 `'127.0.0.1:9090:8080'` and run `docker compose up -d` again. Port 8080
 remains the app's port inside the container; `127.0.0.1` limits access to the
 Docker host.
+
+For an experimental low-memory setup using the separately published AMD64 test
+image, see [deploy/low-memory/compose.yaml](deploy/low-memory/compose.yaml).
+From the repository root, start it with:
+
+```shell
+docker compose -f deploy/low-memory/compose.yaml up -d
+```
+
+The 512 MiB container limit is not a host memory requirement: Docker, the OS,
+and other services need additional RAM. This configuration is not suitable for
+a host with only 498 MiB usable RAM. Verify free memory, test representative
+sync workloads, and monitor for out-of-memory kills before relying on it.
+This setup uses a separate volume at `/data`; it does not migrate the existing
+release image's database. Back up the database before any migration. The port
+is bound to localhost; use an SSH tunnel to access it from another computer.
 
 ## FAQ
 

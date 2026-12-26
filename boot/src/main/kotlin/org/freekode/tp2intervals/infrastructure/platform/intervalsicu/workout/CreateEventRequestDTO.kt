@@ -5,6 +5,8 @@ class CreateEventRequestDTO(
     val name: String,
     val type: String?,
     val category: String,
-    val description: String,
+    var description: String,
     val external_id: String? = null,
+    val moving_time: Long? = null,
+    val icu_training_load: Int? = null,
 )

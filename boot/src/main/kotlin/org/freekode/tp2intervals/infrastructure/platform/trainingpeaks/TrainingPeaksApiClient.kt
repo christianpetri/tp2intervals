@@ -17,21 +17,21 @@ import org.springframework.web.bind.annotation.RequestBody
     url = "\${app.training-peaks.api-url}",
     dismiss404 = true,
     primary = false,
-    configuration = [TrainingPeaksApiClientConfig::class]
+    configuration = [TrainingPeaksApiClientConfig::class],
 )
 interface TrainingPeaksApiClient {
-    @GetMapping("/fitness/v6/athletes/{userId}/workouts/{startDate}/{endDate}")
+    @GetMapping("/fitness/v7/athletes/{userId}/workouts/{startDate}/{endDate}")
     fun getWorkouts(
         @PathVariable("userId") userId: String,
         @PathVariable("startDate") startDate: String,
-        @PathVariable("endDate") endDate: String
+        @PathVariable("endDate") endDate: String,
     ): List<TPWorkoutCalendarResponseDTO>
 
     @GetMapping("/fitness/v1/athletes/{userId}/calendarNote/{startDate}/{endDate}")
     fun getNotes(
         @PathVariable("userId") userId: String,
         @PathVariable("startDate") startDate: String,
-        @PathVariable("endDate") endDate: String
+        @PathVariable("endDate") endDate: String,
     ): List<TPNoteResponseDTO>
 
     @GetMapping("/fitness/v6/athletes/{userId}/workouts/{workoutId}/fordevice/fit")
@@ -56,7 +56,7 @@ interface TrainingPeaksApiClient {
     @PostMapping("/fitness/v6/athletes/{userId}/workouts")
     fun createAndPlanWorkout(
         @PathVariable("userId") userId: String,
-        @RequestBody requestDTO: CreateTPWorkoutRequestDTO
+        @RequestBody requestDTO: CreateTPWorkoutRequestDTO,
     )
 
     @DeleteMapping("/fitness/v6/athletes/{userId}/workouts/{workoutId}")

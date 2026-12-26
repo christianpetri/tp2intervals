@@ -114,6 +114,7 @@
         Test connection
       </button>
     </div>
+    <p class="sync-hint">Testing refreshes the saved account's cached details. A different cookie must be saved before it is used for sync.</p>
     <div
       *ngIf="trainingPeaksTestResult"
       class="test-connection-result"
@@ -135,6 +136,30 @@
            matTooltipPosition="right"></i>
       </a>
     </h2>
+
+    <mat-form-field class="full-width">
+      <mat-label>TrainerRoad calendar URL or code</mat-label>
+      <input matInput type="password" autocomplete="off" spellcheck="false"
+             formControlName="trainer-road.calendar-feed">
+    </mat-form-field>
+    <p>
+      Paste your private calendar subscription URL or its code. Anyone with it can see your calendar.
+      Use the separate calendar feed sync on the TrainerRoad page.
+      <a href="https://www.trainerroad.com/profile/calendar-sync" target="_blank" rel="noopener noreferrer">
+        Find your TrainerRoad calendar link
+      </a>
+    </p>
+    <div class="row test-connection-row">
+      <button mat-stroked-button type="button"
+              [disabled]="calendarTestInProgress || !formGroup.controls['trainer-road.calendar-feed'].value"
+              (click)="testTrainerRoadCalendarConnection()">
+        {{ calendarTestInProgress ? 'Testing calendar...' : 'Test calendar connection' }}
+      </button>
+    </div>
+    <div *ngIf="calendarTestResult" class="test-connection-result" role="status"
+         [class.success]="calendarTestSucceeded" [class.error]="!calendarTestSucceeded">
+      {{ calendarTestResult }}
+    </div>
 
     <mat-form-field class="full-width">
       <mat-label>TrainerRoad auth cookie</mat-label>

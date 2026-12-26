@@ -21,6 +21,12 @@ export class WorkoutClient {
       .post(`/api/workout/copy-calendar-to-calendar/preview`, {startDate, endDate, types, skipSynced, defaultStartTime, trainerRoadSyncMode, allowStaleRemoval, copyOnceMoveNotes, ...platformDirection})
   }
 
+  calendarFeedToday(targetPlatform: string): Observable<string> {
+    return this.httpClient.get<string>(`/api/workout/copy-calendar-to-calendar/calendar-feed/today`, {
+      params: {targetPlatform},
+    })
+  }
+
   copyCalendarToLibrary(name, startDate, endDate, types, platformDirection, isPlan): Observable<any> {
     return this.httpClient
       .post(`/api/workout/copy-calendar-to-library`, {name, startDate, endDate, types, ...platformDirection, isPlan})
