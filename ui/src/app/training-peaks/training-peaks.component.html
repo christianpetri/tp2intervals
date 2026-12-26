@@ -7,6 +7,8 @@
 </div>
 
 <div *ngIf="platformInfo?.isValid">
+  <p>Account: {{platformInfo.isPremium === true ? 'Premium' : platformInfo.isPremium === false ? 'Basic' : 'Unknown'}}.
+    Timezone: {{platformInfo.timeZone || 'not reported'}}. Test the connection in Configuration to refresh these details.</p>
   <mat-accordion multi>
     <mat-expansion-panel [disabled]="!platformInfo.isAthlete">
       <mat-expansion-panel-header>

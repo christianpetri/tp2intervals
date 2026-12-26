@@ -11,7 +11,7 @@ import {NgIf} from "@angular/common";
 import {MatSnackBarModule} from "@angular/material/snack-bar";
 import {NotificationService} from "infrastructure/notification.service";
 import {MatCheckboxModule} from "@angular/material/checkbox";
-import {ConfigurationClient} from "infrastructure/client/configuration.client";
+import {ConfigurationClient, TrainingPeaksConnectionTestResponse} from "infrastructure/client/configuration.client";
 import {MatOptionModule} from "@angular/material/core";
 import {MatSelectModule} from "@angular/material/select";
 import {MatExpansionModule} from "@angular/material/expansion";
@@ -54,6 +54,7 @@ export class ConfigurationComponent implements OnInit {
     'intervals.pace-range': [null, [Validators.required, Validators.min(0), Validators.max(100)]],
     'training-peaks.auth-cookie': [null, [Validators.pattern('^Production_tpAuth=[a-zA-Z0-9-_]*$')]],
     'trainer-road.auth-cookie': [null, [Validators.pattern('^SharedTrainerRoadAuth=.*$')]],
+    'trainer-road.calendar-feed': [''],
     'trainer-road.remove-html-tags': [null, Validators.required],
     'general.debug-mode': [null, Validators.required],
     'general.developer-debug-mode': [false],
@@ -69,10 +70,14 @@ export class ConfigurationComponent implements OnInit {
   trainerRoadTestInProgress = false;
   trainerRoadTestResult: string | null = null;
   trainerRoadTestSucceeded = false;
+  calendarTestInProgress = false;
+  calendarTestResult: string | null = null;
+  calendarTestSucceeded = false;
   trainingPeaksTestInProgress = false;
   trainingPeaksTestResult: string | null = null;
   trainingPeaksTestSucceeded = false;
   private trainerRoadTestRequestId = 0;
+  private calendarTestRequestId = 0;
   private trainingPeaksTestRequestId = 0;
   private intervalsTestRequestId = 0;
   private savedValues: Record<string, unknown> | null = null;
@@ -89,6 +94,12 @@ export class ConfigurationComponent implements OnInit {
     this.listenIntervalsCredentials()
     this.listenTrainingPeaksCookie()
     this.listenTrainerRoadCookie()
+    this.formGroup.controls['trainer-road.calendar-feed'].valueChanges.subscribe(() => {
+      ++this.calendarTestRequestId;
+      this.calendarTestInProgress = false;
+      this.calendarTestSucceeded = false;
+      this.calendarTestResult = null;
+    })
     this.loadConfig()
   }
 
@@ -189,16 +200,44 @@ export class ConfigurationComponent implements OnInit {
     )
   }
 
+  testTrainerRoadCalendarConnection(): void {
+    const value = this.formGroup.controls['trainer-road.calendar-feed'].value;
+    if (typeof value !== 'string' || !value.trim()) {
+      this.calendarTestSucceeded = false;
+      this.calendarTestResult = 'Enter a TrainerRoad calendar URL or calendar code.';
+      return;
+    }
+    const requestId = ++this.calendarTestRequestId;
+    this.calendarTestInProgress = true;
+    this.calendarTestResult = null;
+    this.configClient.testTrainerRoadCalendarConnection(value).subscribe({
+      next: () => {
+        if (requestId !== this.calendarTestRequestId) return;
+        this.calendarTestInProgress = false;
+        this.calendarTestSucceeded = true;
+        this.calendarTestResult = 'Calendar connection verified. Save settings to use this feed.';
+      },
+      error: error => {
+        if (requestId !== this.calendarTestRequestId) return;
+        this.calendarTestInProgress = false;
+        this.calendarTestSucceeded = false;
+        this.calendarTestResult = error?.error?.message || 'Calendar connection failed.';
+      },
+    });
+  }
+
   testTrainingPeaksConnection(): void {
     const control = this.formGroup.controls['training-peaks.auth-cookie'];
     const requestId = ++this.trainingPeaksTestRequestId
     this.testCookie(
       control,
       (cookie) => this.configClient.testTrainingPeaksConnection(cookie),
-      (response: any) => response.tokenValid
+      (response: TrainingPeaksConnectionTestResponse) => response.tokenValid
         ? (response.username
           ? `Connection verified — TrainingPeaks account: ${response.username}.`
-          : 'Connection verified — TrainingPeaks token is valid.')
+          : 'Connection verified — TrainingPeaks token is valid.') +
+          ` Account tier: ${response.isPremium === true ? 'Premium' : response.isPremium === false ? 'Basic' : 'unknown'}.` +
+          ` Timezone: ${response.timeZone || 'not reported'}.`
         : 'TrainingPeaks token validation failed.',
       () => {
         this.trainingPeaksTestInProgress = true

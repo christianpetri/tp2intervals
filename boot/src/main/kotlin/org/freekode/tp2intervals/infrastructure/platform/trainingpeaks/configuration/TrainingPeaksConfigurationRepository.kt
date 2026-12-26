@@ -5,8 +5,8 @@ import org.freekode.tp2intervals.domain.config.AppConfigurationRepository
 import org.freekode.tp2intervals.domain.config.PlatformConfigurationRepository
 import org.freekode.tp2intervals.domain.config.UpdateConfigurationRequest
 import org.freekode.tp2intervals.infrastructure.CatchFeignException
-import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.token.TrainingPeaksTokenApiClient
 import org.freekode.tp2intervals.infrastructure.PlatformException
+import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.token.TrainingPeaksTokenApiClient
 import org.springframework.cache.CacheManager
 import org.springframework.stereotype.Service
 
@@ -47,18 +47,26 @@ class TrainingPeaksConfigurationRepository(
         if (authCookie.isBlank()) {
             throw PlatformException(Platform.TRAINING_PEAKS, "Access to the platform is not configured")
         }
-        val accessToken = trainingPeaksTokenApiClient.getToken(authCookie).accessToken
-            ?.takeIf { it.isNotBlank() }
-            ?: throw PlatformException(Platform.TRAINING_PEAKS, "Access Denied")
+        val accessToken =
+            trainingPeaksTokenApiClient
+                .getToken(authCookie)
+                .accessToken
+                ?.takeIf { it.isNotBlank() }
+                ?: throw PlatformException(Platform.TRAINING_PEAKS, "Access Denied")
         val user = trainingPeaksTestApiClient.getUser("Bearer $accessToken")
         val userMap = user["user"] as? Map<*, *>
-        val username = userMap?.get("userName")?.toString()
-            ?: userMap?.get("fullName")?.toString()
+        val username =
+            userMap?.get("userName")?.toString()
+                ?: userMap?.get("fullName")?.toString()
         val settings = userMap?.get("settings") as? Map<*, *>
         val account = settings?.get("account") as? Map<*, *>
         val isAthlete = account?.get("isAthlete") as? Boolean
         val isPremium = account?.get("isPremium") as? Boolean
-        return TrainingPeaksConnectionTestResponse(true, username, isAthlete, isPremium)
+        val timeZone = (userMap?.get("timeZone") as? String)?.takeIf { it.isNotBlank() }
+        cacheManager.getCache("platformInfoCache")?.evict(platform().key)
+        cacheManager.getCache("tpUserCache")?.evict("singleton")
+        cacheManager.getCache("tpAccessTokenCache")?.evict("singleton")
+        return TrainingPeaksConnectionTestResponse(true, username, isAthlete, isPremium, timeZone)
     }
 
     fun isValid(): Boolean {
@@ -72,7 +80,10 @@ class TrainingPeaksConfigurationRepository(
         }
     }
 
-    private fun validateConfiguration(newConfig: Map<String, String?>, ignoreEmpty: Boolean) {
+    private fun validateConfiguration(
+        newConfig: Map<String, String?>,
+        ignoreEmpty: Boolean,
+    ) {
         val tpConfig = TrainingPeaksConfiguration(newConfig)
         if (!tpConfig.canValidate() && ignoreEmpty) {
             return

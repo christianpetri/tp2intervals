@@ -1,9 +1,19 @@
+<mat-accordion>
+  <mat-expansion-panel>
+    <mat-expansion-panel-header>
+      <mat-panel-title>Sync TrainerRoad calendar feed</mat-panel-title>
+      <mat-panel-description>Sync today's calendar workouts without a TrainerRoad auth cookie</mat-panel-description>
+    </mat-expansion-panel-header>
+    <tr-copy-calendar-to-calendar [calendarFeed]="true"></tr-copy-calendar-to-calendar>
+  </mat-expansion-panel>
+</mat-accordion>
+
 <div *ngIf="!platformInfo">
   <mat-progress-bar mode="query"></mat-progress-bar>
 </div>
 
 <div *ngIf="platformInfo?.isValid === false">
-  Platform is not configured. Please set required parameters on Configuration page
+  TrainerRoad API access is not configured. The calendar feed option above is separate.
 </div>
 
 <div *ngIf="platformInfo?.isValid">

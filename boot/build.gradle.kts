@@ -46,6 +46,7 @@ dependencies {
     implementation(group = "org.ehcache", name = "ehcache", classifier = "jakarta")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
+    implementation("org.mnode.ical4j:ical4j:3.2.19")
     implementation("org.jetbrains.kotlin:kotlin-stdlib-jdk8")
     implementation("org.jetbrains.kotlin:kotlin-reflect")
 

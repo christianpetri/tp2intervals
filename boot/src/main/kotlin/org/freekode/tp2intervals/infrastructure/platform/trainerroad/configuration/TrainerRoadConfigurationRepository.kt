@@ -19,7 +19,8 @@ class TrainerRoadConfigurationRepository(
     private val appConfigurationRepository: AppConfigurationRepository,
     private val trainerRoadValidationApiClient: TrainerRoadValidationApiClient,
     private val cacheManager: CacheManager,
-) : PlatformConfigurationRepository, PlatformInfoRepository {
+) : PlatformConfigurationRepository,
+    PlatformInfoRepository {
     override fun platform() = Platform.TRAINER_ROAD
 
     @CatchFeignException(platform = Platform.TRAINER_ROAD)
@@ -36,15 +37,26 @@ class TrainerRoadConfigurationRepository(
         val currentConfig =
             appConfigurationRepository.getConfigurationByPrefix(platform().key)
         val newConfig = currentConfig.configMap + updatedConfig
-        validateConfiguration(newConfig, true)
+        val calendarKey = "trainer-road.calendar-feed"
+        val calendarChanged =
+            calendarKey in updatedConfig &&
+                updatedConfig[calendarKey].orEmpty() != currentConfig.configMap[calendarKey].orEmpty()
+        val otherSettingsUnchanged =
+            updatedConfig.filterKeys { it != calendarKey }.all { (key, value) ->
+                value.orEmpty() == currentConfig.configMap[key].orEmpty()
+            }
+        if (!calendarChanged || !otherSettingsUnchanged) {
+            validateConfiguration(newConfig, true)
+        }
         appConfigurationRepository.updateConfig(UpdateConfigurationRequest(newConfig))
     }
 
     @Cacheable(key = "'trainer-road'")
     override fun platformInfo(): PlatformInfo {
-        val infoMap = mapOf(
-            "isValid" to isValid(),
-        )
+        val infoMap =
+            mapOf(
+                "isValid" to isValid(),
+            )
         return PlatformInfo(infoMap)
     }
 

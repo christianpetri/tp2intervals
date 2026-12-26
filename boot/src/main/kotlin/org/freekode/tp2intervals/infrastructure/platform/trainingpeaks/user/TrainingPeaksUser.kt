@@ -5,5 +5,6 @@ import java.io.Serializable
 class TrainingPeaksUser(
     var userId: String,
     val isAthlete: Boolean,
-    val isPremium: Boolean,
+    val isPremium: Boolean?,
+    val timeZone: String? = null,
 ) : Serializable

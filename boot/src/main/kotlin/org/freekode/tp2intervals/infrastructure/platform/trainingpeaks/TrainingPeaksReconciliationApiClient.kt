@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody
     configuration = [TrainingPeaksApiClientConfig::class],
 )
 interface TrainingPeaksReconciliationApiClient {
-    @GetMapping("/fitness/v6/athletes/{userId}/workouts/{startDate}/{endDate}")
+    @GetMapping("/fitness/v7/athletes/{userId}/workouts/{startDate}/{endDate}")
     fun getWorkouts(
         @PathVariable userId: String,
         @PathVariable startDate: String,
@@ -26,10 +26,16 @@ interface TrainingPeaksReconciliationApiClient {
     ): List<ObjectNode>
 
     @GetMapping("/fitness/v6/athletes/{userId}/workouts/{workoutId}")
-    fun getWorkout(@PathVariable userId: String, @PathVariable workoutId: String): ObjectNode
+    fun getWorkout(
+        @PathVariable userId: String,
+        @PathVariable workoutId: String,
+    ): ObjectNode
 
     @PostMapping("/fitness/v6/athletes/{userId}/workouts")
-    fun createWorkout(@PathVariable userId: String, @RequestBody request: CreateTPWorkoutRequestDTO): JsonNode
+    fun createWorkout(
+        @PathVariable userId: String,
+        @RequestBody request: CreateTPWorkoutRequestDTO,
+    ): JsonNode
 
     @PutMapping("/fitness/v6/athletes/{userId}/workouts/{workoutId}")
     fun updateWorkout(
@@ -39,5 +45,8 @@ interface TrainingPeaksReconciliationApiClient {
     ): JsonNode
 
     @DeleteMapping("/fitness/v6/athletes/{userId}/workouts/{workoutId}")
-    fun deleteWorkout(@PathVariable userId: String, @PathVariable workoutId: String): Boolean?
+    fun deleteWorkout(
+        @PathVariable userId: String,
+        @PathVariable workoutId: String,
+    ): Boolean?
 }

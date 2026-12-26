@@ -3,6 +3,13 @@ import { HttpClient } from "@angular/common/http";
 import { map, Observable } from 'rxjs';
 import { ConfigData } from "../config-data";
 
+export interface TrainingPeaksConnectionTestResponse {
+  tokenValid: boolean;
+  username: string | null;
+  isAthlete: boolean | null;
+  isPremium: boolean | null;
+  timeZone: string | null;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -50,8 +57,12 @@ export class ConfigurationClient {
     )
   }
 
-  testTrainingPeaksConnection(authCookie: string): Observable<{ tokenValid: boolean, username: string | null, isAthlete: boolean | null, isPremium: boolean | null }> {
-    return this.httpClient.post<{ tokenValid: boolean, username: string | null, isAthlete: boolean | null, isPremium: boolean | null }>(
+  testTrainerRoadCalendarConnection(calendarFeed: string): Observable<void> {
+    return this.httpClient.post<void>(`/api/configuration/trainer-road/calendar/test`, {calendarFeed})
+  }
+
+  testTrainingPeaksConnection(authCookie: string): Observable<TrainingPeaksConnectionTestResponse> {
+    return this.httpClient.post<TrainingPeaksConnectionTestResponse>(
       `/api/configuration/training-peaks/test`,
       {authCookie},
     )
