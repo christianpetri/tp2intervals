@@ -1,7 +1,7 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout
 
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.node.ObjectNode
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.node.ObjectNode
 import config.TestUtils
 import config.captureLogs
 import config.mock.ObjectMapperFactory
@@ -137,7 +137,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             )
         repository.saveSyncedWorkouts(Platform.TRAINER_ROAD_CALENDAR, listOf(source))
         val saved = api.workouts.single()
-        saved.put("description", saved.path("description").asText().replace("52.  Description", "52. Description"))
+        saved.put("description", saved.path("description").asString().replace("52.  Description", "52. Description"))
         val target = repository.getWorkoutsForReconciliation(day, day).single()
 
         assertTrue(repository.isSyncedWorkoutUpToDate(source, target, Platform.TRAINER_ROAD_CALENDAR))
@@ -174,7 +174,7 @@ class TrainingPeaksWorkoutRepositoryTest {
 
         assertTrue(repository.isSyncedWorkoutUpToDate(source, existing, Platform.TRAINER_ROAD_CALENDAR))
         val laterMarker = CopyOnceMarker(Platform.TRAINING_PEAKS, "10", Platform.INTERVALS, "other", "43").toString()
-        api.workout.put("description", api.workout.path("description").asText() + "\n$laterMarker")
+        api.workout.put("description", api.workout.path("description").asString() + "\n$laterMarker")
         val changed = source.copy(details = source.details.copy(name = "Changed"))
         repository.updateSyncedWorkout(changed, existing, Platform.TRAINER_ROAD_CALENDAR)
         val updated = repository.getWorkoutsForReconciliation(day, day).single()
@@ -296,7 +296,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         updateRepository.updateSyncedWorkout(changed, target, Platform.TRAINER_ROAD_CALENDAR)
         target = updateRepository.getWorkoutsForReconciliation(day, day).single()
         assertTrue(updateRepository.isSyncedWorkoutUpToDate(changed, target, Platform.TRAINER_ROAD_CALENDAR))
-        assertEquals("Keep this", updateApi.workout.path("coachComments").asText())
+        assertEquals("Keep this", updateApi.workout.path("coachComments").asString())
 
         val withoutMetrics =
             changed.copy(
@@ -373,8 +373,8 @@ class TrainingPeaksWorkoutRepositoryTest {
 
         repository.appendCopyOnceMarker(source, marker)
 
-        assertEquals("//////////\ntrainerRoadId=1\n$marker", api.workout.path("description").asText())
-        assertEquals("Keep this", api.workout.path("coachComments").asText())
+        assertEquals("//////////\ntrainerRoadId=1\n$marker", api.workout.path("description").asString())
+        assertEquals("Keep this", api.workout.path("coachComments").asString())
         assertEquals(1, api.updates)
     }
 
@@ -395,9 +395,9 @@ class TrainingPeaksWorkoutRepositoryTest {
     fun `missing structure is quiet but invalid structure still warns`() {
         val converter = TPToWorkoutConverter()
         val missing = reconciliationWorkout()
-        val empty = reconciliationWorkout().set<ObjectNode>("structure", objectMapper.readTree("""{"structure":[]}"""))
+        val empty = reconciliationWorkout().set("structure", objectMapper.readTree("""{"structure":[]}"""))
         val malformed =
-            reconciliationWorkout().set<ObjectNode>(
+            reconciliationWorkout().set(
                 "structure",
                 objectMapper.readTree(
                     """{"primaryIntensityMetric":"percentOfFtp","structure":[{"type":"step","steps":[{"targets":[{"minValue":50}]}]}]}""",
@@ -632,22 +632,38 @@ class TrainingPeaksWorkoutRepositoryTest {
     @Test
     fun `reconciliation protects completed and incomplete status workouts`() {
         val api = mock(TrainingPeaksReconciliationApiClient::class.java)
-        val planned = reconciliationWorkout()
+        val planned = reconciliationWorkout().put("startTimePlanned", "2026-11-23T07:30:00")
+        val noPlannedTime = reconciliationWorkout().putNull("startTimePlanned")
         val completed = reconciliationWorkout().put("completed", true)
         val actual = reconciliationWorkout().put("totalTime", 1.0)
         val actualStart = reconciliationWorkout().put("startTime", "2026-11-23T09:00:00")
         val unknown = reconciliationWorkout().apply { remove("completed") }
         val unknownTime = reconciliationWorkout().apply { remove("startTimePlanned") }
         val invalidTime = reconciliationWorkout().put("startTimePlanned", "invalid")
+        val numericTime = reconciliationWorkout().put("startTimePlanned", 123)
         val wrongDay = reconciliationWorkout().put("startTimePlanned", "2026-11-24T07:30:00")
         `when`(api.getWorkouts("123", "2026-11-23", "2026-11-23"))
-            .thenReturn(listOf(planned, completed, actual, actualStart, unknown, unknownTime, invalidTime, wrongDay))
+            .thenReturn(
+                listOf(
+                    planned,
+                    noPlannedTime,
+                    completed,
+                    actual,
+                    actualStart,
+                    unknown,
+                    unknownTime,
+                    invalidTime,
+                    numericTime,
+                    wrongDay,
+                ),
+            )
         val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
 
         val workouts = repository.getWorkoutsForReconciliation(LocalDate.of(2026, 11, 23), LocalDate.of(2026, 11, 23))
 
         assertTrue(repository.hasExplicitTrainerRoadId(workouts[0]))
-        workouts.drop(1).forEach { assertFalse(repository.hasExplicitTrainerRoadId(it)) }
+        assertTrue(repository.hasExplicitTrainerRoadId(workouts[1]))
+        workouts.drop(2).forEach { assertFalse(repository.hasExplicitTrainerRoadId(it)) }
     }
 
     @Test
@@ -699,7 +715,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertTrue(
             api.workout
                 .path("description")
-                .asText()
+                .asString()
                 .contains("intervalsId=42"),
         )
     }
@@ -730,7 +746,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             api.workouts
                 .single()
                 .path("description")
-                .asText()
+                .asString()
         assertTrue(description.contains("Description"))
         assertTrue(description.contains("Additional text"))
         assertTrue(source.details.externalData.hasClearId(Platform.INTERVALS, description))
@@ -845,7 +861,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             )
 
         repository.updateSyncedWorkout(source, existing, Platform.INTERVALS)
-        val description = api.workout.path("description").asText()
+        val description = api.workout.path("description").asString()
         api.workout.put(
             "description",
             description
@@ -963,8 +979,8 @@ class TrainingPeaksWorkoutRepositoryTest {
 
         repository.updateSyncedWorkout(source, existing)
 
-        assertEquals("New name", api.workout.path("title").asText())
-        assertEquals("Keep this", api.workout.path("coachComments").asText())
+        assertEquals("New name", api.workout.path("title").asString())
+        assertEquals("Keep this", api.workout.path("coachComments").asString())
         val updated = repository.getWorkoutsForReconciliation(LocalDate.of(2026, 11, 23), LocalDate.of(2026, 11, 23)).single()
         assertTrue(repository.isTrainerRoadWorkoutUpToDate(source, updated))
     }
@@ -1090,7 +1106,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertTrue(
             api.workout
                 .path("description")
-                .asText()
+                .asString()
                 .contains("trainerRoadActivityId=replaced"),
         )
     }
@@ -1151,7 +1167,7 @@ class TrainingPeaksWorkoutRepositoryTest {
                 api.workouts
                     .first()
                     .path("description")
-                    .asText()
+                    .asString()
                     .contains("trainerRoadActivityId=old"),
             )
             assertEquals(1, api.creates)
@@ -1189,7 +1205,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertTrue(
             api.workout
                 .path("description")
-                .asText()
+                .asString()
                 .contains("trainerRoadActivityId=original"),
         )
     }
@@ -1225,13 +1241,13 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertTrue(
             api.workout
                 .path("description")
-                .asText()
+                .asString()
                 .contains("trainerRoadActivityId=original"),
         )
         assertTrue(
             api.workout
                 .path("description")
-                .asText()
+                .asString()
                 .contains("intervalsId=42"),
         )
     }
@@ -1250,7 +1266,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertFalse(repository.isTrainerRoadWorkoutUpToDate(source, existing))
 
         repository.updateSyncedWorkout(source, existing)
-        assertEquals("2026-11-23T07:30:00", api.workout.path("startTimePlanned").asText())
+        assertEquals("2026-11-23T07:30:00", api.workout.path("startTimePlanned").asString())
         assertTrue(api.workout.path("startTime").isNull)
         val updated = repository.getWorkoutsForReconciliation(LocalDate.of(2026, 11, 23), LocalDate.of(2026, 11, 23)).single()
         assertTrue(repository.isTrainerRoadWorkoutUpToDate(source, updated))
@@ -1266,7 +1282,7 @@ class TrainingPeaksWorkoutRepositoryTest {
 
         repository.updateSyncedWorkout(source, existing)
 
-        assertEquals("2026-11-23T19:45:00", api.workout.path("startTimePlanned").asText())
+        assertEquals("2026-11-23T19:45:00", api.workout.path("startTimePlanned").asString())
         val updated = repository.getWorkoutsForReconciliation(LocalDate.of(2026, 11, 23), LocalDate.of(2026, 11, 23)).single()
         assertTrue(repository.isTrainerRoadWorkoutUpToDate(source, updated))
     }
@@ -1312,7 +1328,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertEquals(2, service.copyWorkoutsC2C(request).copied)
         assertEquals(
             listOf("2026-11-23T07:30:00", "2026-11-23T18:00:00"),
-            api.workouts.map { it.path("startTimePlanned").asText() },
+            api.workouts.map { it.path("startTimePlanned").asString() },
         )
         assertEquals(0, service.copyWorkoutsC2C(request).copied)
         assertEquals(2, api.creates)
@@ -1355,7 +1371,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             )
 
         assertEquals(1, service.copyWorkoutsC2C(request).updated)
-        assertEquals("2026-11-23T18:00:00", api.workout.path("startTimePlanned").asText())
+        assertEquals("2026-11-23T18:00:00", api.workout.path("startTimePlanned").asString())
         val replay = service.copyWorkoutsC2C(request)
         assertEquals(0, replay.updated)
         assertEquals(1, replay.alreadySynced)
@@ -1431,7 +1447,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         for (origin in listOf(Platform.TRAINER_ROAD, Platform.INTERVALS)) {
             val marker = if (origin == Platform.TRAINER_ROAD) "trainerRoadId" else "intervalsId"
             val target = reconciliationWorkout().put("description", "//////////\n$marker=1")
-            target.set<JsonNode>("structure", objectMapper.readTree(ToTPStructureConverter.toStructureString(objectMapper, structure)))
+            target.set("structure", objectMapper.readTree(ToTPStructureConverter.toStructureString(objectMapper, structure)))
             val api = FakeReconciliationClient(target)
             val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
             val sources =
@@ -1495,7 +1511,7 @@ class TrainingPeaksWorkoutRepositoryTest {
                 WorkoutStructure.TargetUnit.FTP_PERCENTAGE,
                 listOf(SingleStep("Interval", StepLength.seconds(300), StepTarget(80, 90), null, false)),
             )
-        api.workout.set<JsonNode>("structure", objectMapper.readTree(ToTPStructureConverter.toStructureString(objectMapper, structure)))
+        api.workout.set("structure", objectMapper.readTree(ToTPStructureConverter.toStructureString(objectMapper, structure)))
         assertThrows(PlatformException::class.java) { repository.updateSyncedWorkout(source, target) }
         assertEquals(0, api.updates)
 
@@ -1544,7 +1560,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             api.workouts
                 .single()
                 .path("description")
-                .asText(),
+                .asString(),
         )
         assertEquals(0, service.copyWorkoutsC2C(request).copied)
         assertEquals(1, api.creates)
@@ -1562,7 +1578,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             )
         for (structure in structures) {
             val workout = reconciliationWorkout()
-            workout.set<JsonNode>("structure", objectMapper.readTree(structure))
+            workout.set("structure", objectMapper.readTree(structure))
             api.workouts.clear()
             api.workouts.add(workout)
             val result = repository.getWorkoutsForReconciliation(day, day).single()
@@ -1607,13 +1623,13 @@ class TrainingPeaksWorkoutRepositoryTest {
             )
 
         assertEquals(1, service.copyWorkoutsC2C(request).updated)
-        assertEquals("First description\n\n//////////\ntrainerRoadId=1", api.workout.path("description").asText())
+        assertEquals("First description\n\n//////////\ntrainerRoadId=1", api.workout.path("description").asString())
         assertEquals(0, service.copyWorkoutsC2C(request).updated)
         val changed = workout.copy(details = workout.details.copy(description = "Changed description"))
         `when`(source.getTrainerRoadReconciliationSource(day, day))
             .thenReturn(TrainerRoadReconciliationSource(listOf(changed), emptyList()))
         assertEquals(1, service.copyWorkoutsC2C(request).updated)
-        assertEquals("Changed description\n\n//////////\ntrainerRoadId=1", api.workout.path("description").asText())
+        assertEquals("Changed description\n\n//////////\ntrainerRoadId=1", api.workout.path("description").asString())
         assertEquals(2, api.updates)
     }
 
@@ -1703,7 +1719,7 @@ class TrainingPeaksWorkoutRepositoryTest {
     fun `single value cadence in an unrelated workout does not block sync`() {
         val api = MutableCalendarClient().apply { loseFirstResponse = false }
         val unrelated = reconciliationWorkout().put("description", "Unrelated workout")
-        unrelated.set<JsonNode>(
+        unrelated.set(
             "structure",
             objectMapper.readTree(
                 """{"primaryLengthMetric":"duration","primaryIntensityMetric":"percentOfFtp","structure":[
@@ -1757,7 +1773,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertEquals(1, service.copyWorkoutsC2C(request).copied)
         assertEquals(0, service.copyWorkoutsC2C(request).copied)
         assertEquals(2, api.workouts.size)
-        assertEquals("Unrelated workout", api.workouts[0].path("description").asText())
+        assertEquals("Unrelated workout", api.workouts[0].path("description").asString())
         assertEquals(1, api.creates)
     }
 
@@ -1771,7 +1787,7 @@ class TrainingPeaksWorkoutRepositoryTest {
                 {"type":"step","steps":[{"name":"Free ride","length":{"value":300,"unit":"second"},"targets":[]}]}
             ]}""",
             )
-        unrelated.set<JsonNode>("structure", structure)
+        unrelated.set("structure", structure)
         api.workouts.add(unrelated)
         val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
         val source = mock(WorkoutRepository::class.java)
@@ -1813,7 +1829,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             api.workouts
                 .first()
                 .path("description")
-                .asText(),
+                .asString(),
         )
 
         api.workouts.removeAt(1)
@@ -1870,7 +1886,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             val mirror = request.copy(trainerRoadSyncMode = TrainerRoadSyncMode.MIRROR, allowStaleRemoval = true)
             assertEquals(0, service.copyWorkoutsC2C(mirror).copied)
             assertEquals(0, service.copyWorkoutsC2C(mirror).removed)
-            assertEquals(listOf(description), api.workouts.map { it.path("description").asText() })
+            assertEquals(listOf(description), api.workouts.map { it.path("description").asString() })
             assertEquals(0, api.creates)
         }
     }
@@ -1933,7 +1949,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertEquals(2, api.creates)
         assertEquals(
             setOf("//////////\ntrainerRoadId=1", "//////////\ntrainerRoadId=2"),
-            api.workouts.map { it.path("description").asText() }.toSet(),
+            api.workouts.map { it.path("description").asString() }.toSet(),
         )
     }
 
@@ -2057,7 +2073,7 @@ class TrainingPeaksWorkoutRepositoryTest {
         override fun getWorkout(
             userId: String,
             workoutId: String,
-        ) = workouts.single { it.path("workoutId").asText() == workoutId }.deepCopy().apply {
+        ) = workouts.single { it.path("workoutId").asString() == workoutId }.deepCopy().apply {
             if (omitEnergyOnRead) remove("energyPlanned")
         }
 
@@ -2126,8 +2142,8 @@ class TrainingPeaksWorkoutRepositoryTest {
         ): JsonNode {
             updates++
             workout = request.deepCopy()
-            if (workout.path("structure").isTextual) {
-                workout.set<JsonNode>("structure", objectMapper.readTree(workout.path("structure").asText()))
+            if (workout.path("structure").isString) {
+                workout.set("structure", objectMapper.readTree(workout.path("structure").asString()))
             }
             return workout.deepCopy()
         }
@@ -2147,7 +2163,7 @@ class TrainingPeaksWorkoutRepositoryTest {
             "title":"Workout","description":"//////////\ntrainerRoadId=1",
             "completed":null,"totalTime":null,"startTime":null,"startTimePlanned":null,"distance":null,
             "tssActual":null,"calories":null,"powerAverage":null}""",
-        ) as com.fasterxml.jackson.databind.node.ObjectNode
+        ) as tools.jackson.databind.node.ObjectNode
 
     private fun trainingPeaksUserRepository(): TrainingPeaksUserRepository {
         val mock = mock(TrainingPeaksUserRepository::class.java)
@@ -2171,4 +2187,34 @@ class TrainingPeaksWorkoutRepositoryTest {
         objectMapper,
         reconciliation,
     )
+
+    @Test
+    fun `copy once accepts numeric and string response ids but rejects missing or null ids`() {
+        val api =
+            object : TrainingPeaksReconciliationApiClient by FakeReconciliationClient(reconciliationWorkout()) {
+                var response: JsonNode = objectMapper.readTree("""{"workoutId":12}""")
+
+                override fun createWorkout(
+                    userId: String,
+                    request: CreateTPWorkoutRequestDTO,
+                ): JsonNode = response
+            }
+        val repository = trainingPeaksWorkoutRepository(mock(TrainingPeaksApiClient::class.java), reconciliation = api)
+        val workout =
+            Workout(
+                WorkoutDetails(TrainingType.BIKE, "Workout", null, null, null, ExternalData.empty().withTrainerRoad("1")),
+                LocalDate.of(2026, 11, 23),
+                null,
+            )
+
+        assertEquals("12", repository.createCopyOnceWorkout(Platform.TRAINER_ROAD, workout))
+        api.response = objectMapper.readTree("""{"workoutId":"12"}""")
+        assertEquals("12", repository.createCopyOnceWorkout(Platform.TRAINER_ROAD, workout))
+        val invalidResponses =
+            listOf("""{}""", """{"workoutId":null}""", """{"workoutId":"invalid"}""", """{"workoutId":{}}""", """{"workoutId":[]}""")
+        for (json in invalidResponses) {
+            api.response = objectMapper.readTree(json)
+            assertThrows(PlatformException::class.java) { repository.createCopyOnceWorkout(Platform.TRAINER_ROAD, workout) }
+        }
+    }
 }

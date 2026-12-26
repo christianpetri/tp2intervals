@@ -1,7 +1,7 @@
 package org.freekode.tp2intervals.app.workout.schedule
 
-import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.ObjectMapper
 import feign.FeignException
 import org.freekode.tp2intervals.app.workout.CopyOncePendingException
 import org.freekode.tp2intervals.app.workout.CopyOnceScheduleAccountChangedException
@@ -150,7 +150,7 @@ class WorkoutScheduledJob(
                     val existing =
                         try {
                             saved.toSchedulable()
-                        } catch (e: JsonProcessingException) {
+                        } catch (e: JacksonException) {
                             log.error("Cannot check scheduled request {} for overlapping workout types", saved.id, e)
                             throw PlatformException(
                                 normalized.targetPlatform,

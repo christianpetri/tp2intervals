@@ -21,16 +21,14 @@ spring:
             loggerLevel: basic
           TrainerRoadApiClient:
             loggerLevel: basic
-  jackson2:
+  jackson:
     default-property-inclusion: non_null
     time-zone: UTC
-    deserialization:
-      adjust-dates-to-context-time-zone: false
+    datatype:
+      datetime:
+        adjust-dates-to-context-time-zone: false
     serialization:
       fail-on-empty-beans: false
-  http:
-    converters:
-      preferred-json-mapper: jackson2
   datasource:
     url: jdbc:sqlite:tp2intervals.sqlite
     driver-class-name: org.sqlite.JDBC

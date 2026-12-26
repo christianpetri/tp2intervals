@@ -92,7 +92,7 @@ class IntervalsWorkoutRepositoryTest {
         assertEquals(4500L, event.moving_time)
         assertEquals(65, event.icu_training_load)
         assertEquals("tp2i:v1:trcal:calendar-id", event.external_id)
-        val json = objectMapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(event)
+        val json = objectMapper.valueToTree<tools.jackson.databind.JsonNode>(event)
         assertEquals(4500L, json["moving_time"].asLong())
         assertEquals(65, json["icu_training_load"].asInt())
         val (data, conflict) = intervalsExternalIdentity(1, event.description, event.external_id)
@@ -217,7 +217,7 @@ class IntervalsWorkoutRepositoryTest {
                 null,
             )
         val request = ToIntervalsWorkoutConverter().createEventRequestDTO(source)
-        val json = objectMapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(request)
+        val json = objectMapper.valueToTree<tools.jackson.databind.JsonNode>(request)
         assertFalse(json.has("moving_time"))
         assertFalse(json.has("icu_training_load"))
     }
@@ -438,8 +438,8 @@ class IntervalsWorkoutRepositoryTest {
         val fixture =
             objectMapper
                 .readTree(ResourceUtils.getFile("classpath:intervals-events-response.json"))
-                .first { it.path("name").asText() == "hr test" }
-                .deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+                .first { it.path("name").asString() == "hr test" }
+                .deepCopy() as tools.jackson.databind.node.ObjectNode
         fixture.put("paired_activity_id", 7)
         val event = objectMapper.treeToValue(fixture, IntervalsEventDTO::class.java)
         val api = mock(IntervalsApiClient::class.java)
@@ -462,9 +462,9 @@ class IntervalsWorkoutRepositoryTest {
         val fixture =
             objectMapper
                 .readTree(ResourceUtils.getFile("classpath:intervals-events-response.json"))
-                .first { it.path("name").asText() == "hr test" }
-                .deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
-        (fixture.get("workout_doc") as com.fasterxml.jackson.databind.node.ObjectNode).put("target", "UNSUPPORTED")
+                .first { it.path("name").asString() == "hr test" }
+                .deepCopy() as tools.jackson.databind.node.ObjectNode
+        (fixture.get("workout_doc") as tools.jackson.databind.node.ObjectNode).put("target", "UNSUPPORTED")
         val event = objectMapper.treeToValue(fixture, IntervalsEventDTO::class.java)
         val api = mock(IntervalsApiClient::class.java)
         `when`(api.getEvents("athleteId", date.toString(), date.toString(), 0.1f, 0.2f, 0.3f))
@@ -482,10 +482,10 @@ class IntervalsWorkoutRepositoryTest {
         val fixture =
             objectMapper
                 .readTree(ResourceUtils.getFile("classpath:intervals-events-response.json"))
-                .first { it.path("name").asText() == "hr test" }
-                .deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+                .first { it.path("name").asString() == "hr test" }
+                .deepCopy() as tools.jackson.databind.node.ObjectNode
         fixture.put("id", 42).put("type", "Run").put("start_date_local", "2026-11-23T18:00:00")
-        (fixture.get("workout_doc") as com.fasterxml.jackson.databind.node.ObjectNode).put("target", "UNSUPPORTED")
+        (fixture.get("workout_doc") as tools.jackson.databind.node.ObjectNode).put("target", "UNSUPPORTED")
         val unsupported = objectMapper.treeToValue(fixture, IntervalsEventDTO::class.java)
         val selected =
             objectMapper.readValue(

@@ -46,7 +46,7 @@ class TrainerRoadWorkoutMapperTest {
             val request = CreateTPWorkoutRequestDTO.planWorkout("athlete", workout, null)
 
             assertEquals(28, request.tssPlanned, field)
-            assertEquals(28, mapper.valueToTree<com.fasterxml.jackson.databind.JsonNode>(request)["tssPlanned"].asInt(), field)
+            assertEquals(28, mapper.valueToTree<tools.jackson.databind.JsonNode>(request)["tssPlanned"].asInt(), field)
         }
     }
 
