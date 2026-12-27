@@ -29,6 +29,9 @@ describe('TrCopyLibraryToLibraryComponent', () => {
     tick(1);
     fixture.detectChanges();
     const component = fixture.componentInstance;
+    expect(fixture.nativeElement.textContent).toContain('No preview is shown');
+    expect(fixture.nativeElement.textContent).toContain('Enter at least 3 characters, then select a workout');
+    expect(fixture.nativeElement.querySelector('button[type="submit"]').textContent).toContain('Copy to Intervals.icu');
     component.formGroup.controls['intervalsPlan'].setValue({name: 'Library'});
     const control = component.formGroup.controls['trWorkoutDetails'];
 

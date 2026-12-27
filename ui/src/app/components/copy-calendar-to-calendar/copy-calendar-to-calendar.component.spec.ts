@@ -195,7 +195,7 @@ describe('Mirror confirmation', () => {
     const component = fixture.componentInstance;
     component.directions = [{title: 'TP to Intervals', value: Platform.DIRECTION_TP_INT}];
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Missing-copy behavior depends on the sync direction');
+    expect(fixture.nativeElement.textContent).toContain('Known missing copies are kept for review rather than recreated');
     const initialStart = component.formGroup.value.startDate;
     const initialEnd = component.formGroup.value.endDate;
     component.formGroup.patchValue({trainerRoadSyncMode: 'COPY_ONCE'});
@@ -208,15 +208,19 @@ describe('Mirror confirmation', () => {
     expect(fixture.nativeElement.textContent).toContain('Preview today');
     expect(fixture.nativeElement.textContent).toContain('Preview today before creating the job');
     expect(fixture.nativeElement.textContent).toContain('Tracking codes and move notes are manual only');
-    expect(fixture.nativeElement.textContent).toContain('duplicate check matches the app-prefixed or older raw TrainingPeaks ID');
-    expect(fixture.nativeElement.textContent).toContain('a previously deleted copy may be created again');
-    expect(fixture.nativeElement.textContent).toContain('Copies made by older app versions may not have an external ID');
+    expect(fixture.nativeElement.textContent).toContain('The duplicate check searches the selected range');
+    expect(fixture.nativeElement.textContent).toContain('Known missing or inaccessible copies are skipped for review');
+    expect(fixture.nativeElement.textContent).toContain('Recognizable copies may be matched, offered for verified linking, or skipped for review');
+    expect(fixture.nativeElement.textContent).toContain('Known missing copies and uncertain writes are skipped for review; unrecorded copies may be created again');
+    expect(fixture.nativeElement.textContent).toContain('Calendar syncs in this app run one at a time');
+    expect(fixture.nativeElement.textContent).toContain('A preview can become outdated while waiting');
+    expect(fixture.nativeElement.textContent).toContain('Other app instances and integrations are not coordinated');
     expect(fixture.nativeElement.textContent).toContain('90 days each by default, configurable from 1 to 365');
     expect(fixture.nativeElement.textContent).toContain('Workouts outside this window may be copied again');
     expect(component.formGroup.value.copyOnceMoveNotes).toBeFalse();
     expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
     expect(fixture.nativeElement.textContent).toContain('Add a tracking code to original TrainingPeaks workouts');
-    expect(fixture.nativeElement.textContent).toContain('this code is not used for duplicate checks');
+    expect(fixture.nativeElement.textContent).toContain('does not prove a copy still exists');
     expect(fixture.nativeElement.textContent).toContain("Leave unchecked to keep original workouts unchanged");
     expect(fixture.nativeElement.textContent).toContain('Back up your app data either way');
     expect(fixture.nativeElement.textContent).toContain('Add a note when a TrainingPeaks workout moves');
@@ -236,7 +240,7 @@ describe('Mirror confirmation', () => {
     expect(component.formGroup.value.copyOnceMoveNotes).toBeFalse();
     expect(component.formGroup.value.allowCopyOnceSourceWrite).toBeFalse();
     expect(fixture.nativeElement.textContent).toContain('Add a tracking code to original Intervals.icu workouts');
-    expect(fixture.nativeElement.textContent).toContain("This can help identify copies if the app's history is lost.");
+    expect(fixture.nativeElement.textContent).toContain("This can help identify copies if the app's history is lost");
     expect(fixture.nativeElement.textContent).not.toContain('Add a note when a TrainingPeaks workout moves');
     expect(fixture.nativeElement.textContent).not.toContain('Advanced options');
     component.formGroup.patchValue({allowCopyOnceSourceWrite: true, trainerRoadSyncMode: 'ADD_MISSING'});
@@ -780,8 +784,10 @@ describe('Mirror confirmation', () => {
     expect(recurring.compareDocumentPosition(jobList) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(recurring.textContent).toContain('Create recurring job');
     expect(recurring.textContent).toContain('Jobs continue until deleted');
+    expect(jobList.textContent).toContain('Deleting a job prevents future runs; a run already in progress may still finish.');
     const jobs: NodeListOf<HTMLElement> = fixture.nativeElement.querySelectorAll('.scheduled-job');
     expect(jobs.length).toBe(5);
+    expect(jobs[0].querySelector('button')?.getAttribute('aria-describedby')).toBe('delete-job-hint');
     expect(jobs[0].textContent).toContain('Default time: 12:01');
     expect(jobs[0].textContent).toContain('Frequency: Every 3 minutes');
     expect(jobs[1].textContent).toContain('Frequency: Every 1 hour');
@@ -813,6 +819,29 @@ describe('Mirror confirmation', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('A calendar account changed. Delete and recreate this job after a new preview.');
     expect(fixture.nativeElement.textContent).toContain("Calendar day: Configured timezone, or Intervals.icu athlete's timezone when unset");
+    fixture.destroy();
+  });
+
+  it('marks old copy once jobs as paused before their next run', () => {
+    const request = {...Platform.DIRECTION_TP_INT, types: ['BIKE'], trainerRoadSyncMode: 'COPY_ONCE'};
+    TestBed.configureTestingModule({
+      imports: [CopyCalendarToCalendarComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {getAllPlatformInfo: () => of({}), getConfig: () => of({config: {copyOnceLookbackDays: "90", copyOnceLookaheadDays: "90"}})}},
+        {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([
+          {id: 1, requestJson: JSON.stringify(request)},
+          {id: 2, requestJson: JSON.stringify({...request, copyOncePolicyVersion: 1})},
+        ])}},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(CopyCalendarToCalendarComponent);
+    fixture.componentInstance.directions = [{title: 'TrainingPeaks to Intervals', value: Platform.DIRECTION_TP_INT}];
+    fixture.detectChanges();
+    const jobs: NodeListOf<HTMLElement> = fixture.nativeElement.querySelectorAll('.scheduled-job');
+    expect(jobs[0].textContent).toContain('Paused: Copy once behavior changed');
+    expect(jobs[1].textContent).not.toContain('Paused: Copy once behavior changed');
     fixture.destroy();
   });
 

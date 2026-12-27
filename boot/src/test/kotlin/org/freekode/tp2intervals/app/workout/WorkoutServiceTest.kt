@@ -420,7 +420,7 @@ class WorkoutServiceTest {
 
         assertEquals(0, preview.removed)
         assertEquals(1, preview.skipped)
-        assertThrows(PlatformException::class.java) {
+        assertThrows(SyncPreviewConflictException::class.java) {
             service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, expectedUnidentifiedActivityDates = preview.unidentifiedActivityDates))
         }
         verify(target, never()).deleteSyncedWorkout(stale)
@@ -1186,5 +1186,190 @@ class WorkoutServiceTest {
         val result = workout.copy(details = workout.details.copy(name = name, externalData = workout.details.externalData.withIntervals(eventId)))
         `when`(target.hasExplicitTrainerRoadId(result)).thenReturn(clearId)
         return result
+    }
+
+    @Test
+    fun `reverse sync does not recreate a workout referenced by the Intervals source`() {
+        val intervals = mock(WorkoutRepository::class.java)
+        val trainingPeaks = mock(WorkoutRepository::class.java)
+        `when`(intervals.platform()).thenReturn(Platform.INTERVALS)
+        `when`(trainingPeaks.platform()).thenReturn(Platform.TRAINING_PEAKS)
+        val sourceWorkout =
+            Workout(
+                WorkoutDetails(
+                    TrainingType.BIKE,
+                    "Workout",
+                    null,
+                    null,
+                    null,
+                    ExternalData.empty().withIntervals("42").withTrainingPeaks("99"),
+                ),
+                date,
+                null,
+            )
+        val original =
+            sourceWorkout.copy(
+                details = sourceWorkout.details.copy(externalData = ExternalData.empty().withTrainingPeaks("99")),
+            )
+        `when`(intervals.getWorkoutsForReconciliationSource(date, date, listOf(TrainingType.BIKE)))
+            .thenReturn(listOf(sourceWorkout))
+        val service = WorkoutService(listOf(intervals, trainingPeaks), emptyList())
+
+        for (targets in listOf(listOf(original), emptyList())) {
+            `when`(trainingPeaks.getWorkoutsForReconciliation(date, date)).thenReturn(targets)
+            for (mode in listOf(TrainerRoadSyncMode.ADD_MISSING, TrainerRoadSyncMode.MIRROR)) {
+                val request =
+                    request().copy(
+                        sourcePlatform = Platform.INTERVALS,
+                        targetPlatform = Platform.TRAINING_PEAKS,
+                        trainerRoadSyncMode = mode,
+                        allowStaleRemoval = mode == TrainerRoadSyncMode.MIRROR,
+                    )
+                val preview = service.previewTrainerRoadSync(request)
+
+                assertEquals(0, preview.copied)
+                assertEquals(0, preview.updated)
+                assertEquals(0, preview.removed)
+                assertEquals(1, preview.skipped)
+                assertEquals(SkippedSyncReason.REFERENCED_TRAININGPEAKS_WORKOUT, preview.skippedWorkouts.single().reason)
+                assertEquals(listOf("99"), preview.skippedWorkouts.single().trainingPeaksIds)
+
+                val result = service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+                assertEquals(preview, result)
+            }
+        }
+        verify(trainingPeaks, never()).updateSyncedWorkout(sourceWorkout, original, Platform.INTERVALS)
+        verify(trainingPeaks, never()).deleteSyncedWorkout(original, Platform.INTERVALS)
+    }
+
+    @Test
+    fun `a replaced TrainingPeaks source with a shared occurrence requires review`() {
+        val trainingPeaks = mock(WorkoutRepository::class.java)
+        val intervals = mock(WorkoutRepository::class.java)
+        `when`(trainingPeaks.platform()).thenReturn(Platform.TRAINING_PEAKS)
+        `when`(intervals.platform()).thenReturn(Platform.INTERVALS)
+        val replacement =
+            Workout(
+                WorkoutDetails(
+                    TrainingType.BIKE,
+                    "Workout",
+                    null,
+                    null,
+                    null,
+                    ExternalData.empty().withTrainingPeaks("102").withTrainerRoadActivity("occurrence-1"),
+                ),
+                date,
+                null,
+            )
+        val oldData =
+            ExternalData
+                .empty()
+                .withTrainingPeaks("101")
+                .withIntervals("201")
+                .withTrainerRoadActivity("occurrence-1")
+        val oldCopy =
+            Workout(
+                WorkoutDetails(TrainingType.BIKE, "Workout", oldData.toSimpleString(), null, null, oldData),
+                date,
+                null,
+                intervalsExternalId = "tp2i:v1:tp:101",
+            )
+        `when`(trainingPeaks.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(replacement))
+        `when`(intervals.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(oldCopy))
+        val service = WorkoutService(listOf(trainingPeaks, intervals), emptyList())
+        for (mode in listOf(TrainerRoadSyncMode.ADD_MISSING, TrainerRoadSyncMode.MIRROR)) {
+            val request =
+                request().copy(
+                    sourcePlatform = Platform.TRAINING_PEAKS,
+                    targetPlatform = Platform.INTERVALS,
+                    trainerRoadSyncMode = mode,
+                    allowStaleRemoval = mode == TrainerRoadSyncMode.MIRROR,
+                )
+            val preview = service.previewTrainerRoadSync(request)
+            assertEquals(0, preview.copied)
+            assertEquals(0, preview.updated)
+            assertTrue(preview.skippedWorkouts.any { it.reason == SkippedSyncReason.PROTECTED_EVENT })
+        }
+    }
+
+    @Test
+    fun `reverse mirror protects a referenced workout with a conflicting source marker`() {
+        val intervals = mock(WorkoutRepository::class.java)
+        val trainingPeaks = mock(WorkoutRepository::class.java)
+        `when`(intervals.platform()).thenReturn(Platform.INTERVALS)
+        `when`(trainingPeaks.platform()).thenReturn(Platform.TRAINING_PEAKS)
+        val sourceWorkout =
+            Workout(
+                WorkoutDetails(
+                    TrainingType.BIKE,
+                    "Workout",
+                    null,
+                    null,
+                    null,
+                    ExternalData.empty().withIntervals("42").withTrainingPeaks("99"),
+                ),
+                date,
+                null,
+            )
+        val original =
+            sourceWorkout.copy(
+                details = sourceWorkout.details.copy(externalData = ExternalData.empty().withTrainingPeaks("99").withIntervals("55")),
+            )
+        `when`(intervals.getWorkoutsForReconciliationSource(date, date, listOf(TrainingType.BIKE)))
+            .thenReturn(listOf(sourceWorkout))
+        `when`(trainingPeaks.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(original))
+        `when`(trainingPeaks.hasExplicitSyncId(original, Platform.INTERVALS)).thenReturn(true)
+        val service = WorkoutService(listOf(intervals, trainingPeaks), emptyList())
+        val request =
+            request().copy(
+                sourcePlatform = Platform.INTERVALS,
+                targetPlatform = Platform.TRAINING_PEAKS,
+                trainerRoadSyncMode = TrainerRoadSyncMode.MIRROR,
+                allowStaleRemoval = true,
+            )
+        val preview = service.previewTrainerRoadSync(request)
+
+        assertEquals(0, preview.copied)
+        assertEquals(0, preview.updated)
+        assertEquals(0, preview.removed)
+        assertTrue(preview.skipped > 0)
+        val result = service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
+        assertEquals(preview, result)
+        verify(trainingPeaks, never()).deleteSyncedWorkout(original, Platform.INTERVALS)
+    }
+
+    @Test
+    fun `reverse mirror does not update a target referenced by a different source`() {
+        val intervals = mock(WorkoutRepository::class.java)
+        val trainingPeaks = mock(WorkoutRepository::class.java)
+        `when`(intervals.platform()).thenReturn(Platform.INTERVALS)
+        `when`(trainingPeaks.platform()).thenReturn(Platform.TRAINING_PEAKS)
+        val details = WorkoutDetails(TrainingType.BIKE, "Workout", null, null, null, ExternalData.empty())
+        val referencingSource =
+            Workout(details.copy(externalData = ExternalData.empty().withIntervals("42").withTrainingPeaks("99")), date, null)
+        val otherSource = Workout(details.copy(externalData = ExternalData.empty().withIntervals("55")), date, null)
+        val original =
+            Workout(details.copy(externalData = ExternalData.empty().withTrainingPeaks("99").withIntervals("55")), date, null)
+        `when`(intervals.getWorkoutsForReconciliationSource(date, date, listOf(TrainingType.BIKE)))
+            .thenReturn(listOf(referencingSource, otherSource))
+        `when`(trainingPeaks.getWorkoutsForReconciliation(date, date)).thenReturn(listOf(original))
+        `when`(trainingPeaks.hasExplicitSyncId(original, Platform.INTERVALS)).thenReturn(true)
+        val service = WorkoutService(listOf(intervals, trainingPeaks), emptyList())
+        val request =
+            request().copy(
+                sourcePlatform = Platform.INTERVALS,
+                targetPlatform = Platform.TRAINING_PEAKS,
+                trainerRoadSyncMode = TrainerRoadSyncMode.MIRROR,
+                allowStaleRemoval = true,
+            )
+        val preview = service.previewTrainerRoadSync(request)
+
+        assertEquals(0, preview.copied)
+        assertEquals(0, preview.updated)
+        assertEquals(0, preview.removed)
+        assertEquals(2, preview.skipped)
+        assertEquals(preview, service.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions)))
+        verify(trainingPeaks, never()).updateSyncedWorkout(otherSource, original, Platform.INTERVALS)
+        verify(trainingPeaks, never()).deleteSyncedWorkout(original, Platform.INTERVALS)
     }
 }

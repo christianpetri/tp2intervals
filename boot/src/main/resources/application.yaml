@@ -43,6 +43,9 @@ server:
   error:
     include-message: never
 
+springdoc:
+  paths-to-match: /api/workout/**, /api/activities/**, /api/library-container, /api/library-container/**
+
 management:
   info:
     git:

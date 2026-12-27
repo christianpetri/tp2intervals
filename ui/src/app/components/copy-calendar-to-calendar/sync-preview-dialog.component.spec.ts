@@ -131,6 +131,13 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).toContain('Mirror will not update it until reviewed');
   });
 
+  it('explains why a source referencing TrainingPeaks is not copied back', () => {
+    const text = describeSkippedWorkout({date: '2026-11-28', name: 'Workout', sourcePlatform: 'INTERVALS',
+      sourceId: '123', intervalsIds: [], trainingPeaksIds: ['456'], reason: 'REFERENCED_TRAININGPEAKS_WORKOUT'});
+    expect(text).toContain('TrainingPeaks workout ID: 456');
+    expect(text).toContain('without a confirmed reverse link; review before copying');
+  });
+
   it('handles older skipped results with no optional event identities', () => {
     const text = describeSkippedWorkout({date: '2026-11-28', name: 'Workout', trainerRoadId: '123',
       intervalsIds: [], reason: 'UNVERIFIED_SOURCE_DELETION'});
@@ -221,7 +228,7 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).toContain('No changes planned today.');
     expect(text).toContain('Each run checks today in Europe/Zurich');
     expect(text).toContain('destination is searched 14 days before and after the selected range');
-    expect(text).toContain('Copies outside this search window may be copied again');
+    expect(text).toContain('Unrecorded copies outside this search window may be copied again');
     expect(text).toContain('Future runs check the calendars again and may copy new workouts automatically.');
     expect(text).toContain('Create recurring job');
     expect(text).not.toContain('Sync workouts');
@@ -264,7 +271,8 @@ describe('SyncPreviewDialogComponent', () => {
     expect(text).toContain('external-ID duplicate check searches 30 days before and 60 days after the selected range');
     expect(text).toContain('Ready to copy: 1');
     expect(text).toContain('Already exists: 1');
-    expect(text).toContain('Date changed (included in Already exists): 1');
+    expect(text).toContain('Dates differ (included in Already exists): 1');
+    expect(text).not.toContain('Date changed');
     expect(text).toContain('Intervals.icu copy: 2026-11-22 (event ID 456) · date mismatch; no automatic move');
   });
 
@@ -308,7 +316,8 @@ describe('SyncPreviewDialogComponent', () => {
       sourceId: '123', intervalsIds: ['456'], reason: 'COPY_ONCE_UNCERTAIN' as const};
     expect(describeSkippedWorkout({...workout, relatedDate: '2026-11-24'}))
       .toContain('recorded destination event found on 2026-11-24, but its link is uncertain');
-    expect(describeSkippedWorkout(workout)).toContain('its location is not confirmed');
+    expect(describeSkippedWorkout(workout)).toContain('copy record or identity is uncertain; review before retrying');
+    expect(describeSkippedWorkout(workout)).not.toContain('location');
     expect(describeSkippedWorkout({...workout, destinationCheck: 'NOT_FOUND_OR_INACCESSIBLE'}))
       .toContain('recorded destination was not found or is not accessible; the copy link is also uncertain');
     expect(describeSkippedWorkout({...workout, destinationCheck: 'LOOKUP_FAILED'}))
@@ -354,12 +363,21 @@ describe('SyncPreviewDialogComponent', () => {
     const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', trackedDates: 1,
       previewActions: [{action: 'TRACK_COPY_ONCE_DATE', date: '2026-11-25', name: 'Existing',
         sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456'}]});
-    expect(text).toContain('1 date to track locally');
+    expect(text).toContain('1 local history change');
     expect(text).toContain('Start date tracking · Existing');
     expect(text).toContain('2026-11-25 · TrainingPeaks ID 123');
     expect(text).toContain('Date tracking is saved only in this app\'s local history; it does not change either workout.');
     expect(text).toContain('Earlier moves cannot be detected.');
     expect(text).toContain('Sync workouts');
+  });
+
+  it('clearly identifies when date tracking records a new verified link', () => {
+    const text = render({...preview, trainerRoadSyncMode: 'COPY_ONCE', trackedDates: 1,
+      previewActions: [{action: 'TRACK_COPY_ONCE_DATE', date: '2026-11-25', name: 'Existing',
+        sourcePlatform: 'TRAINING_PEAKS', sourceId: '123', intervalsId: '456', recordsCopyOnceLink: true}]});
+    expect(text).toContain('Record verified copy link · Existing');
+    expect(text).toContain('Recording a verified copy link saves the existing destination and its source date');
+    expect(text).not.toContain('Start date tracking · Existing');
   });
 
   it('distinguishes updating an already tracked date', () => {

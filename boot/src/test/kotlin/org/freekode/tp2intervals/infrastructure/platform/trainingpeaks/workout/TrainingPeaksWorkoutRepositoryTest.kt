@@ -815,13 +815,14 @@ class TrainingPeaksWorkoutRepositoryTest {
         sync(Platform.TRAINER_ROAD, Platform.INTERVALS, 1)
         sync(Platform.TRAINER_ROAD, Platform.TRAINING_PEAKS, 1)
         sync(Platform.TRAINING_PEAKS, Platform.INTERVALS, 1)
-        sync(Platform.INTERVALS, Platform.TRAINING_PEAKS, 2)
+        sync(Platform.INTERVALS, Platform.TRAINING_PEAKS, 1)
 
         assertEquals(2, intervalsApi.events.size)
-        assertEquals(3, tpApi.workouts.size)
+        assertEquals(2, tpApi.workouts.size)
         val reversePreview = service.previewTrainerRoadSync(request(Platform.INTERVALS, Platform.TRAINING_PEAKS))
         assertEquals(0, reversePreview.copied)
-        assertEquals(2, reversePreview.alreadySynced)
+        assertEquals(1, reversePreview.alreadySynced)
+        assertEquals(1, reversePreview.skipped)
         val reverseMirror =
             service.previewTrainerRoadSync(
                 request(Platform.INTERVALS, Platform.TRAINING_PEAKS).copy(
@@ -832,9 +833,10 @@ class TrainingPeaksWorkoutRepositoryTest {
         assertEquals(0, reverseMirror.copied)
         assertEquals(0, reverseMirror.updated)
         assertEquals(0, reverseMirror.removed)
-        assertEquals(2, reverseMirror.alreadySynced)
+        assertEquals(1, reverseMirror.alreadySynced)
+        assertEquals(1, reverseMirror.skipped)
         val forwardPreview = service.previewTrainerRoadSync(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
-        assertEquals(2, forwardPreview.copied)
+        assertEquals(1, forwardPreview.copied)
         assertEquals(1, forwardPreview.alreadySynced)
     }
 

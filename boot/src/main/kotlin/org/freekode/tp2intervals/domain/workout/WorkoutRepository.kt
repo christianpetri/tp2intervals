@@ -26,6 +26,7 @@ data class CopyOnceDestinationEvent(
     val name: String,
     val date: LocalDate,
     val externalId: String?,
+    val description: String? = null,
 )
 
 interface WorkoutRepository {
@@ -135,7 +136,7 @@ interface WorkoutRepository {
         getWorkoutsForReconciliation(startDate, endDate).mapNotNull { workout ->
             val id = workout.details.externalData.intervalsId ?: return@mapNotNull null
             val date = workout.date ?: return@mapNotNull null
-            CopyOnceDestinationEvent(id, workout.details.name, date, workout.intervalsExternalId)
+            CopyOnceDestinationEvent(id, workout.details.name, date, workout.intervalsExternalId, workout.details.description)
         }
 
     fun getOtherWorkoutsForReconciliation(

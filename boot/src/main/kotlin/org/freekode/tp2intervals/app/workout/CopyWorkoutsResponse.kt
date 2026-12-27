@@ -11,6 +11,7 @@ enum class SkippedSyncReason {
     CONFLICTING_TRAINERROAD_ID,
     CONFLICTING_TRAINERROAD_OCCURRENCE_ID,
     PROTECTED_EVENT,
+    REFERENCED_TRAININGPEAKS_WORKOUT,
     UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID,
     UNIDENTIFIED_ACTIVITY,
     UNVERIFIED_SOURCE_DELETION,
@@ -31,7 +32,10 @@ enum class CopyOnceDestinationCheck {
     MULTIPLE_MATCHES,
 }
 
-data class CopyOncePossibleDestination(val id: String, val date: LocalDate)
+data class CopyOncePossibleDestination(
+    val id: String,
+    val date: LocalDate,
+)
 
 data class SkippedSyncWorkout(
     val date: LocalDate,

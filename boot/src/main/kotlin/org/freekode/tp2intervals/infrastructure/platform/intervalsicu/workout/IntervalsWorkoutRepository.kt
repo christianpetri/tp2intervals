@@ -633,6 +633,7 @@ class IntervalsWorkoutRepository(
                     it.name,
                     it.start_date_local.toLocalDate(),
                     it.external_id,
+                    it.description,
                 )
             }.toList()
 

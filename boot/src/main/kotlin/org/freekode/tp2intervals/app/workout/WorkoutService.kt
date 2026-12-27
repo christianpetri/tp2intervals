@@ -169,7 +169,7 @@ class WorkoutService(
                 )
             }
             if (request.expectedActions != null && request.expectedActions != plan.actions()) {
-                throw PlatformException(request.targetPlatform, "The sync plan changed after preview; preview it again before syncing")
+                throw SyncPreviewConflictException(request.targetPlatform, "The sync plan changed; preview again before syncing")
             }
             request.selectedAddActions?.let { selected ->
                 val actions = plan.actions()
@@ -197,7 +197,7 @@ class WorkoutService(
                 request.sourcePlatform in listOf(Platform.TRAINER_ROAD, Platform.TRAINER_ROAD_CALENDAR) &&
                 request.expectedUnidentifiedActivityDates?.distinct()?.sorted() != plan.unidentifiedActivityDates
             ) {
-                throw PlatformException(
+                throw SyncPreviewConflictException(
                     request.targetPlatform,
                     "The unidentified TrainerRoad activities changed after preview; preview again before syncing",
                 )
@@ -472,7 +472,13 @@ class WorkoutService(
         workout.details.externalData.idFor(sourcePlatform),
         targets.mapNotNull { it.details.externalData.intervalsId },
         reason,
-        targets.mapNotNull { it.details.externalData.trainingPeaksId },
+        (
+            targets.mapNotNull { it.details.externalData.trainingPeaksId } +
+                listOfNotNull(
+                    workout.details.externalData.trainingPeaksId
+                        .takeIf { reason == SkippedSyncReason.REFERENCED_TRAININGPEAKS_WORKOUT },
+                )
+        ).distinct(),
         sourcePlatform.takeIf { it != Platform.TRAINER_ROAD },
         workout.details.externalData
             .idFor(sourcePlatform)
@@ -631,6 +637,16 @@ class WorkoutService(
                 emptyMap()
             }
         val sourceGroups = source.groupBy { it.date to it.details.externalData.idFor(request.sourcePlatform) }
+        val referencedTrainingPeaksSources =
+            if (request.sourcePlatform == Platform.INTERVALS && request.targetPlatform == Platform.TRAINING_PEAKS) {
+                source
+                    .filter {
+                        !it.details.externalData.trainingPeaksId
+                            .isNullOrBlank()
+                    }.groupBy { requireNotNull(it.details.externalData.trainingPeaksId) }
+            } else {
+                emptyMap()
+            }
         val targetGroups =
             targets
                 .filter {
@@ -680,6 +696,9 @@ class WorkoutService(
             val workout = sourceWorkout.withStartTime(sourceWorkout.startTime ?: startTime)
             val sourceId = requireNotNull(workout.details.externalData.idFor(request.sourcePlatform))
             val key = workout.date to sourceId
+            val referencedTrainingPeaksId =
+                workout.details.externalData.trainingPeaksId
+                    ?.takeIf { it in referencedTrainingPeaksSources }
             val eventKey = if (useEventKeys) SourceEventKey.from(request.sourcePlatform, workout.details.externalData) else null
             val legacyMatches =
                 targetGroups[key].orEmpty().filter {
@@ -703,6 +722,22 @@ class WorkoutService(
                                 it.details.externalData.idFor(request.sourcePlatform) == sourceId ||
                                     sourceId in ExternalData.idsInDescription(request.sourcePlatform, it.details.description)
                             )
+                    }
+                } else {
+                    emptyList()
+                }
+            val possibleReplacedSources =
+                if (request.sourcePlatform == Platform.TRAINING_PEAKS &&
+                    request.targetPlatform == Platform.INTERVALS &&
+                    matches.isEmpty()
+                ) {
+                    val occurrenceId = workout.details.externalData.trainerRoadActivityId
+                    if (occurrenceId == null) {
+                        emptyList()
+                    } else {
+                        allTargets.filter {
+                            occurrenceId in ExternalData.trainerRoadActivityIdsInDescription(it.details.description)
+                        }
                     }
                 } else {
                     emptyList()
@@ -734,8 +769,25 @@ class WorkoutService(
                         (matches + ambiguousStableMatches).distinctBy { it.details.externalData },
                     )
                 possibleLegacyMoves.isNotEmpty() -> skip(workout, SkippedSyncReason.PROTECTED_EVENT, possibleLegacyMoves)
+                possibleReplacedSources.isNotEmpty() -> skip(workout, SkippedSyncReason.PROTECTED_EVENT, possibleReplacedSources)
                 matches.size > 1 -> skip(workout, SkippedSyncReason.DUPLICATE_INTERVALS_ID, matches)
+                referencedTrainingPeaksId != null &&
+                    (matches.isEmpty() || matches.any { it.details.externalData.trainingPeaksId != referencedTrainingPeaksId }) -> {
+                    val referencedTargets = targets.filter { it.details.externalData.trainingPeaksId == referencedTrainingPeaksId }
+                    skip(
+                        workout,
+                        SkippedSyncReason.REFERENCED_TRAININGPEAKS_WORKOUT,
+                        (matches + referencedTargets).distinctBy { it.details.externalData.trainingPeaksId },
+                    )
+                }
                 matches.isEmpty() -> toCopy.add(workout)
+                matches
+                    .single()
+                    .details.externalData.trainingPeaksId
+                    ?.let { referencedTrainingPeaksSources[it] }
+                    .orEmpty()
+                    .any { it.details.externalData.intervalsId != sourceId } ->
+                    skip(workout, SkippedSyncReason.PROTECTED_EVENT, matches)
                 request.sourcePlatform == Platform.TRAINER_ROAD_CALENDAR && matches.single().date != workout.date ->
                     skip(workout, SkippedSyncReason.PROTECTED_EVENT, matches)
                 matches.single().protectedFromTrainerRoadSync || hasConflictingRawTrainingPeaksId(matches.single()) ->
@@ -829,6 +881,13 @@ class WorkoutService(
                     targetGroups.flatMap { (key, matches) ->
                         when {
                             key in sourceGroups -> emptyList()
+                            matches.any {
+                                it.details.externalData.trainingPeaksId
+                                    ?.let { id -> id in referencedTrainingPeaksSources } == true
+                            } -> {
+                                matches.forEach { skip(it, SkippedSyncReason.PROTECTED_EVENT, listOf(it)) }
+                                emptyList()
+                            }
                             ambiguousTargetGroups[key].orEmpty().isNotEmpty() -> {
                                 matches.forEach { skip(it, SkippedSyncReason.PROTECTED_EVENT, listOf(it)) }
                                 emptyList()

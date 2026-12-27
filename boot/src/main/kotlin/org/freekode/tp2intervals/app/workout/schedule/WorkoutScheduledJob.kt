@@ -40,7 +40,14 @@ enum class ScheduledSyncFailureReason {
     COPY_ONCE_SOURCE_CHANGED,
     COPY_ONCE_PENDING,
     COPY_ONCE_FAILED,
+    COPY_ONCE_REAPPROVAL_REQUIRED,
 }
+
+private const val COPY_ONCE_POLICY_VERSION = 1
+
+private class CopyOnceReapprovalRequiredException(
+    platform: Platform,
+) : PlatformException(platform, "Copy once behavior changed; delete and recreate the job after a new preview")
 
 data class CopyOnceSchedulePreview(
     val preview: CopyWorkoutsResponse,
@@ -72,7 +79,12 @@ class WorkoutScheduledJob(
         require(request.trainerRoadSyncMode == TrainerRoadSyncMode.COPY_ONCE) {
             "A Copy once job is required for this preview"
         }
-        require(request.copyOncePreviewToken == null && request.copyOnceSourceAccount == null && request.copyOnceTargetAccount == null) {
+        require(
+            request.copyOncePreviewToken == null &&
+                request.copyOnceSourceAccount == null &&
+                request.copyOnceTargetAccount == null &&
+                request.copyOncePolicyVersion == null,
+        ) {
             "A new scheduled preview must not contain prior approval"
         }
         val normalized = normalize(request)
@@ -105,7 +117,11 @@ class WorkoutScheduledJob(
     fun addRequest(schedulable: Schedulable) {
         val request =
             if (schedulable is C2CTodayScheduledRequest) {
-                require(schedulable.copyOnceSourceAccount == null && schedulable.copyOnceTargetAccount == null) {
+                require(
+                    schedulable.copyOnceSourceAccount == null &&
+                        schedulable.copyOnceTargetAccount == null &&
+                        schedulable.copyOncePolicyVersion == null,
+                ) {
                     "Calendar accounts for scheduled Copy once are recorded by the server"
                 }
                 require(schedulable.calendarFeedSourceAccount == null && schedulable.calendarFeedTargetAccount == null) {
@@ -133,7 +149,11 @@ class WorkoutScheduledJob(
                         if (!approval.expiresAt.isAfter(Instant.now()) || current != approval.preview) {
                             throw PlatformException(normalized.sourcePlatform, "The calendar or account changed; preview again")
                         }
-                        withoutToken.copy(copyOnceSourceAccount = current.sourceAccount, copyOnceTargetAccount = current.targetAccount)
+                        withoutToken.copy(
+                            copyOnceSourceAccount = current.sourceAccount,
+                            copyOnceTargetAccount = current.targetAccount,
+                            copyOncePolicyVersion = COPY_ONCE_POLICY_VERSION,
+                        )
                     } else {
                         require(normalized.copyOncePreviewToken == null) { "A Copy once preview cannot approve another sync mode" }
                         val zone = schedulerTimeZone?.resolve(normalized)
@@ -256,6 +276,7 @@ class WorkoutScheduledJob(
                         }
                         val reason =
                             when {
+                                e is CopyOnceReapprovalRequiredException -> ScheduledSyncFailureReason.COPY_ONCE_REAPPROVAL_REQUIRED
                                 e is CopyOnceScheduleAccountChangedException -> ScheduledSyncFailureReason.COPY_ONCE_ACCOUNT_CHANGED
                                 e is CopyOnceSourceChangedException -> ScheduledSyncFailureReason.COPY_ONCE_SOURCE_CHANGED
                                 e is CopyOncePendingException -> ScheduledSyncFailureReason.COPY_ONCE_PENDING
@@ -327,6 +348,9 @@ class WorkoutScheduledJob(
         if (request.trainerRoadSyncMode == TrainerRoadSyncMode.COPY_ONCE) {
             require(request.skipSynced) { "Scheduled Copy once requires skipping already copied workouts" }
             if (requireBoundAccounts) {
+                if (request.copyOncePolicyVersion != COPY_ONCE_POLICY_VERSION) {
+                    throw CopyOnceReapprovalRequiredException(request.sourcePlatform)
+                }
                 require(
                     !request.copyOnceSourceAccount.isNullOrBlank() &&
                         !request.copyOnceTargetAccount.isNullOrBlank() &&

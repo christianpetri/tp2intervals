@@ -30,6 +30,7 @@ data class C2CTodayScheduledRequest(
     val copyOnceTargetAccount: String? = null,
     val calendarFeedSourceAccount: String? = null,
     val calendarFeedTargetAccount: String? = null,
+    val copyOncePolicyVersion: Int? = null,
 ) : Schedulable {
     fun forToday(date: LocalDate = LocalDate.now()) =
         CopyFromCalendarToCalendarRequest(

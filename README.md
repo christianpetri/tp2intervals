@@ -50,11 +50,11 @@ To fix issues I can only relay on logs and HAR files from you.
 
 Athlete account
 * Sync planned workouts between Intervals.icu and TrainingPeaks over a selected date range
-* Copy whole training plan from TrainingPeaks
+* Copy a TrainingPeaks plan to Intervals.icu
 * Create training plan or workout folder on Intervals.icu from planned workouts on TrainingPeaks
 
 Coach account
-* Copy whole training plan and workout library from TrainingPeaks
+* Copy a TrainingPeaks plan or workout library to Intervals.icu
 
 **TrainerRoad**
 * Sync planned workouts in calendar from TrainerRoad to TrainingPeaks or Intervals.icu
@@ -64,16 +64,20 @@ Coach account
 ### Calendar sync
 
 - **Add missing** copies workouts that do not match an existing destination event. In a manual preview, all additions are selected by default; deselect any you do not want.
-- **Copy once** (TrainingPeaks ↔ Intervals.icu) leaves confirmed copies unchanged. For TrainingPeaks → Intervals.icu, a copy is recognized only by the event's `external_id`; the local ledger is not authoritative.
+- **Copy once** (TrainingPeaks ↔ Intervals.icu) leaves confirmed copies unchanged. Known missing copies are checked when possible and skipped rather than recreated.
 - **Mirror** can change existing workouts and, depending on the destination, remove eligible workouts. Preview changes carefully.
 
 Manual sync offers a preview; recurring jobs sync today. Back up app data, including the ledger: recovery after data loss is not guaranteed. Uncertain matches and provider writes may require manual review.
 
-For TrainingPeaks → Intervals.icu, all three modes write `tp2i:v1:tp:<workout-id>` as the event `external_id` and recognize older raw TrainingPeaks IDs. Copy once searches the selected range plus configurable lookback/lookahead windows (90 days each by default; 1–365 days). If no matching ID is found, a previously deleted copy or an event outside the window may be copied again. Multiple matches are skipped for review; a matched event on a different date is not moved.
+For TrainingPeaks → Intervals.icu, all three modes write `tp2i:v1:tp:<workout-id>` as the event `external_id` and recognize older raw TrainingPeaks IDs. Copy once searches the selected range plus configurable lookback/lookahead windows (90 days each by default; 1–365 days). A copy with no recorded link or identifiable candidate may be created again, including when an existing event is outside the search window. Multiple matches are skipped for review; a matched event on a different date is not moved.
 
 Mirror skips raw numeric IDs that lack a matching TrainingPeaks description marker, because they may belong to another integration. An unresolved Copy once move note is reported and blocks a new copy when no matching event is found.
 
 See the [calendar sync guide](doc/calendar-sync.md) for mode details, scheduling, recovery limits, and safety warnings.
+
+### Library copy
+
+Library copies have no preview. Copying a plan or calendar selection creates a new Intervals.icu plan or folder; a failure can leave partial changes. For TrainingPeaks athlete accounts, copying a plan may temporarily apply it to the TrainingPeaks calendar before removing it. If removal fails, it may remain, and other calendar workouts in that period may also be copied. Some TrainingPeaks folder workouts may be skipped if conversion fails. Check the source and destination afterward.
 
 
 ## Configuration
@@ -129,7 +133,9 @@ workout to another date may leave the old copy and create a second one.
 The feed does not include power steps. Duration and planned load are copied when
 available. Decimal TSS, IF and kJ are sent to TrainingPeaks when present;
 Intervals.icu receives TSS rounded to an integer. The internal TrainingPeaks API
-accepted these fields in one Basic-account test; Premium has not been tested.
+accepted these fields in one Basic-account test. A minimal direct-API Premium
+create/read/delete test succeeded, but full-sync and workout-data fidelity
+remain unverified; see the [sync verification guide](doc/verify-sync-endpoints.md).
 When the feed has no TSS, mirror updates retain the destination's planned load.
 Calendar-feed updates retain linked identities and reject conflicts. Mirror updates
 also retain copy-tracking records and reject malformed records.
@@ -161,6 +167,41 @@ Be aware, Firefox cuts long strings in Dev Tool window. Copy cookie value with r
 Run `gradlew test` from the `boot` directory. The TrainerRoad and TrainingPeaks workout service integration
 test classes are disabled until their provider interactions are mocked: they depend on real calendar data and
 can create or delete workouts. Other integration tests continue to run against isolated test endpoints.
+
+### Backend API for agent-assisted testing
+
+With the backend running, its OpenAPI JSON is available at
+`http://127.0.0.1:8080/v3/api-docs` (use port `44864` for the Electron profile).
+It describes workout, activity, library, and schedule endpoints; configuration and
+credential endpoints are excluded from the document, not disabled.
+GitHub Copilot can inspect the document and use an available local HTTP or
+terminal tool to call the API; the document itself does not execute requests
+or grant tool access.
+
+The backend API is not protected by an authentication mechanism in this setup.
+Restrict access to trusted local clients and do not expose it to untrusted
+networks (for example, launch the JAR with `--server.address=127.0.0.1`);
+excluding an endpoint from OpenAPI is not access control. Configure
+providers separately and never send credentials, configuration responses or
+private provider data to an external service.
+
+For real-provider testing, ask Copilot to:
+
+1. Check `/actuator/health` and list existing schedules before testing.
+2. Use a user-approved test date and accounts. Preview a calendar sync via
+   `/api/workout/copy-calendar-to-calendar/preview` when supported.
+3. Show the planned changes and obtain explicit approval before every write,
+   deletion or schedule change. Mirror can delete workouts and execution is not
+   transactional; a preview is not a guarantee against external changes.
+4. Pass the reviewed `previewActions` as `expectedActions` on execution and,
+   for TrainerRoad Mirror, the reviewed `unidentifiedActivityDates` as
+   `expectedUnidentifiedActivityDates`. Re-preview if the plan changes.
+5. Report errors and skipped workouts, and clean up only identified,
+   user-approved test data.
+
+Previews require a `trainerRoadSyncMode`; not every operation has a preview.
+See the [sync verification guide](doc/verify-sync-endpoints.md) for a complete
+example and additional precautions.
 
 ## Other ways to run the app
 ### Executable JAR

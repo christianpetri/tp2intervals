@@ -1,4 +1,5 @@
 <form [formGroup]="formGroup" novalidate (ngSubmit)="copyWorkoutsSubmit()">
+  <p>No preview is shown. Each copy creates a new Intervals.icu plan or folder. If copying fails, some changes may remain.</p>
 
   <div class="row">
     <mat-form-field class="form-field">
@@ -50,7 +51,7 @@
       type="submit"
       [disabled]="formGroup.invalid || inProgress"
     >
-      Confirm
+      Copy to Intervals.icu
     </button>
   </div>
 

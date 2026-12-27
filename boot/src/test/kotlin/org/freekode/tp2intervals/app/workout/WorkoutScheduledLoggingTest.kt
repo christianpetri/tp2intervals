@@ -76,6 +76,7 @@ class WorkoutScheduledLoggingTest {
                 listOf(TrainingType.BIKE), true, Platform.TRAINING_PEAKS, Platform.INTERVALS,
                 trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
                 copyOnceSourceAccount = "tp", copyOnceTargetAccount = "icu",
+                copyOncePolicyVersion = 1,
             )
             `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
             `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)

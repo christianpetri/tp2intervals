@@ -132,7 +132,7 @@ class CopyOnceServiceTest {
     }
 
     @Test
-    fun `TrainingPeaks to Intervals ignores stale local copy mapping when external ID is absent`() {
+    fun `TrainingPeaks to Intervals preserves a missing recorded copy`() {
         val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
         val target = FakeRepository(Platform.INTERVALS, "icu")
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
@@ -144,10 +144,12 @@ class CopyOnceServiceTest {
         val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS)
         val preview = service.preview(request)
 
-        assertEquals(1, preview.copied)
+        assertEquals(0, preview.copied)
+        assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, preview.skippedWorkouts.single().reason)
         service.execute(request.copy(expectedActions = preview.previewActions))
-        assertEquals(1, target.createCount)
+        assertEquals(0, target.createCount)
         assertEquals("CONFIRMED", jdbc.queryForObject("SELECT state FROM copy_once_records", String::class.java))
+        assertEquals("999", jdbc.queryForObject("SELECT target_id FROM copy_once_records", String::class.java))
     }
 
     @Test
@@ -172,15 +174,10 @@ class CopyOnceServiceTest {
             assertEquals(1, service.preview(request).alreadySynced)
             target.workouts.clear()
             val missing = service.preview(request)
-            if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
-                assertEquals(1, missing.copied)
-                assertTrue(missing.skippedWorkouts.isEmpty())
-            } else {
-                assertEquals(0, missing.copied)
-                assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, missing.skippedWorkouts.single().reason)
-                service.execute(request.copy(expectedActions = missing.previewActions))
-                assertEquals(1, target.createCount)
-            }
+            assertEquals(0, missing.copied)
+            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, missing.skippedWorkouts.single().reason)
+            service.execute(request.copy(expectedActions = missing.previewActions))
+            assertEquals(1, target.createCount)
             jdbc.update("DELETE FROM copy_once_records")
         }
     }
@@ -200,6 +197,116 @@ class CopyOnceServiceTest {
         assertEquals("Original", source.workouts.single().details.description)
         assertEquals(1, service.preview(request).alreadySynced)
         assertEquals(0, target.createCount)
+    }
+
+    @Test
+    fun `matching account-bound source marker and prefixed destination are recorded and survive deletion`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp").apply { failMarker = true }
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(intervalsExternalId = "tp2i:v1:tp:101"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+
+        val preview = service.preview(request)
+        assertEquals(1, preview.trackedDates)
+        service.execute(request.copy(expectedActions = preview.previewActions))
+        assertEquals("201", jdbc.queryForObject("SELECT target_id FROM copy_once_records", String::class.java))
+        target.workouts.clear()
+        val missing = service.preview(request)
+        assertEquals(0, missing.copied)
+        assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, missing.skippedWorkouts.single().reason)
+        assertEquals(0, target.createCount)
+    }
+
+    @Test
+    fun `verified link tracking stops if the source marker changes during preflight`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(intervalsExternalId = "tp2i:v1:tp:101"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+        val preview = service.preview(request)
+        var reads = 0
+        source.beforeReconciliation = {
+            if (++reads == 2) source.workouts[0] = workout(Platform.TRAINING_PEAKS, "101", "Original")
+        }
+
+        assertThrows(PlatformException::class.java) {
+            service.execute(request.copy(expectedActions = preview.previewActions))
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM copy_once_records", Int::class.java))
+        assertEquals(0, target.createCount)
+    }
+
+    @Test
+    fun `external ID alone or a marker for another account is not recorded automatically`() {
+        for (description in listOf(
+            "Original",
+            "Original\n${CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "other-account", "201")}",
+        )) {
+            val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+            val target = FakeRepository(Platform.INTERVALS, "icu")
+            source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", description))
+            target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(intervalsExternalId = "tp2i:v1:tp:101"))
+            val service = CopyOnceService(listOf(source, target), jdbc)
+            val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+
+            val preview = service.preview(request)
+            assertEquals(0, preview.trackedDates)
+            service.execute(request.copy(expectedActions = preview.previewActions))
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM copy_once_records", Int::class.java))
+        }
+    }
+
+    @Test
+    fun `verified link tracking stops if destination identity changes during preflight`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(intervalsExternalId = "tp2i:v1:tp:101"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(allowCopyOnceSourceWrite = false)
+        val preview = service.preview(request)
+        var reads = 0
+        target.beforeReconciliation = {
+            if (++reads == 2) target.workouts[0] = target.workouts[0].copy(intervalsExternalId = "tp2i:v1:tp:102")
+        }
+
+        assertThrows(PlatformException::class.java) {
+            service.execute(request.copy(expectedActions = preview.previewActions))
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM copy_once_records", Int::class.java))
+        assertEquals(0, target.createCount)
+    }
+
+    @Test
+    fun `a destination already recorded for another source requires review`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(intervalsExternalId = "tp2i:v1:tp:101"))
+        jdbc.update(
+            "INSERT INTO copy_once_records (source_platform, source_account, source_id, target_platform, target_account, state, target_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "TRAINING_PEAKS",
+            "other-account",
+            "102",
+            "INTERVALS",
+            "icu",
+            "CONFIRMED",
+            "201",
+        )
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val result = service.preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
+
+        assertEquals(0, result.trackedDates)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, result.skippedWorkouts.single().reason)
+        assertEquals(0, result.copied)
     }
 
     @Test
@@ -280,16 +387,19 @@ class CopyOnceServiceTest {
         target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "999"))
         for (moveNotes in listOf(false, true)) {
             val preview = service.preview(request.copy(copyOnceMoveNotes = moveNotes))
-            assertEquals(1, preview.alreadySynced)
+            assertEquals(0, preview.alreadySynced)
             assertEquals(0, preview.copied)
-            assertEquals(SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN, preview.skippedWorkouts.single().reason)
-            assertEquals(listOf("201"), preview.skippedWorkouts.single().intervalsIds)
+            assertEquals(
+                setOf(SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN, SkippedSyncReason.COPY_ONCE_UNCERTAIN),
+                preview.skippedWorkouts.map { it.reason }.toSet(),
+            )
+            assertTrue(preview.skippedWorkouts.any { "201" in it.intervalsIds })
             assertTrue(preview.previewActions.isEmpty())
         }
     }
 
     @Test
-    fun `a move note becoming pending after planning cannot be deleted by a copy claim`() {
+    fun `a pending move note and missing copy do not cause another copy`() {
         val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
         val target = FakeRepository(Platform.INTERVALS, "icu")
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
@@ -298,13 +408,11 @@ class CopyOnceServiceTest {
         service.execute(request.copy(expectedActions = service.preview(request).previewActions))
         target.workouts.clear()
         val preview = service.preview(request)
-        assertEquals(1, preview.copied)
-        source.beforeLocation = {
-            jdbc.update("UPDATE copy_once_records SET note_state = 'PENDING', note_id = '301', note_description = 'pending note'")
-        }
-        assertThrows(PlatformException::class.java) {
-            service.execute(request.copy(expectedActions = preview.previewActions))
-        }
+        assertEquals(0, preview.copied)
+        jdbc.update("UPDATE copy_once_records SET note_state = 'PENDING', note_id = '301', note_description = 'pending note'")
+        val pending = service.preview(request)
+        assertTrue(pending.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN })
+        service.execute(request.copy(expectedActions = pending.previewActions))
         assertEquals(1, target.createCount)
         assertEquals("PENDING", jdbc.queryForObject("SELECT note_state FROM copy_once_records", String::class.java))
         assertEquals("301", jdbc.queryForObject("SELECT note_id FROM copy_once_records", String::class.java))
@@ -312,7 +420,7 @@ class CopyOnceServiceTest {
     }
 
     @Test
-    fun `TrainingPeaks external ID remains authoritative when markers or local mappings disagree`() {
+    fun `conflicting TrainingPeaks external ID and recorded target require review`() {
         val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
         val target = FakeRepository(Platform.INTERVALS, "icu")
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
@@ -337,8 +445,9 @@ class CopyOnceServiceTest {
         target.workouts.clear()
         target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "999").copy(date = date.minusDays(1)))
         val missing = service.preview(request)
-        assertEquals(1, missing.alreadySynced)
-        assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, missing.skippedWorkouts.single().reason)
+        assertEquals(0, missing.alreadySynced)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, missing.skippedWorkouts.single().reason)
+        assertEquals(listOf(CopyOncePossibleDestination("999", date.minusDays(1))), missing.skippedWorkouts.single().possibleDestinations)
         assertEquals(1, target.createCount)
     }
 
@@ -358,8 +467,12 @@ class CopyOnceServiceTest {
             target.workouts.add(targetWorkout(targetPlatform, "101", "999").copy(date = date.plusDays(2)))
             val result = service.preview(request)
             if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
-                assertEquals(1, result.alreadySynced)
-                assertEquals(SkippedSyncReason.COPY_ONCE_DATES_DIFFER, result.skippedWorkouts.single().reason)
+                assertEquals(0, result.alreadySynced)
+                assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, result.skippedWorkouts.single().reason)
+                assertEquals(
+                    listOf(CopyOncePossibleDestination("999", date.plusDays(2))),
+                    result.skippedWorkouts.single().possibleDestinations,
+                )
                 assertEquals(0, result.copied)
             } else {
                 val skipped = result.skippedWorkouts.single()
@@ -404,8 +517,8 @@ class CopyOnceServiceTest {
             service.execute(request.copy(expectedActions = service.preview(request).previewActions))
         }
         val preview = service.preview(request)
-        assertEquals(1, preview.alreadySynced)
-        assertTrue(preview.skippedWorkouts.isEmpty())
+        assertEquals(0, preview.alreadySynced)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
         assertEquals("PENDING", jdbc.queryForObject("SELECT state FROM copy_once_records", String::class.java))
         assertEquals("Original", source.workouts.single().details.description)
         assertEquals(1, target.createCount)
@@ -449,21 +562,15 @@ class CopyOnceServiceTest {
             assertTrue(source.workouts.single().details.description!!.startsWith("Original text\n"))
             target.workouts.clear()
             val afterDeletion = service.preview(request)
-            if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
-                assertEquals(1, afterDeletion.copied)
-                service.execute(request.copy(expectedActions = afterDeletion.previewActions))
-                assertEquals(2, target.createCount)
-            } else {
-                assertEquals(0, afterDeletion.copied)
-                assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterDeletion.skippedWorkouts.single().reason)
-                service.execute(request.copy(expectedActions = afterDeletion.previewActions))
-                assertEquals(1, target.createCount)
-            }
+            assertEquals(0, afterDeletion.copied)
+            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterDeletion.skippedWorkouts.single().reason)
+            service.execute(request.copy(expectedActions = afterDeletion.previewActions))
+            assertEquals(1, target.createCount)
             jdbc.update("DELETE FROM copy_once_records")
             val afterDatabaseLoss = service.preview(request)
             if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
-                assertEquals(1, afterDatabaseLoss.alreadySynced)
                 assertEquals(0, afterDatabaseLoss.copied)
+                assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, afterDatabaseLoss.skippedWorkouts.single().reason)
             } else {
                 assertEquals(0, afterDatabaseLoss.copied)
                 assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterDatabaseLoss.skippedWorkouts.single().reason)
@@ -590,8 +697,8 @@ class CopyOnceServiceTest {
         target.workouts.clear()
         source.workouts[0] = workout(Platform.TRAINING_PEAKS, "101", "tp2i-copy-once:invalid")
         val malformedMarker = service.preview(request)
-        assertEquals(1, malformedMarker.copied)
-        assertTrue(malformedMarker.skippedWorkouts.isEmpty())
+        assertEquals(0, malformedMarker.copied)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, malformedMarker.skippedWorkouts.single().reason)
     }
 
     @Test
@@ -812,14 +919,41 @@ class CopyOnceServiceTest {
     }
 
     @Test
-    fun `local marker does not replace a missing external ID match`() {
+    fun `source marker without an external ID match requires review`() {
         val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
         val target = FakeRepository(Platform.INTERVALS, "icu").apply { failLookup = true }
         val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker"))
         val preview = CopyOnceService(listOf(source, target), jdbc).preview(request(Platform.TRAINING_PEAKS, Platform.INTERVALS))
-        assertEquals(1, preview.copied)
-        assertTrue(preview.skippedWorkouts.isEmpty())
+        assertEquals(0, preview.copied)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
+    }
+
+    @Test
+    fun `replacement source with a shared occurrence is reviewed instead of copied`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        val original = workout(Platform.TRAINING_PEAKS, "102", "Original")
+        source.workouts.add(
+            original.copy(
+                details = original.details.copy(externalData = original.details.externalData.withTrainerRoadActivity("occurrence-1")),
+            ),
+        )
+        val oldCopy = targetWorkout(Platform.INTERVALS, "101", "201")
+        target.workouts.add(
+            oldCopy.copy(
+                details = oldCopy.details.copy(description = oldCopy.details.description + "\ntrainerRoadActivityId=occurrence-1"),
+            ),
+        )
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS)
+
+        val preview = service.preview(request)
+        assertEquals(0, preview.copied)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
+        assertEquals(listOf("201"), preview.skippedWorkouts.single().intervalsIds)
+        service.execute(request.copy(expectedActions = preview.previewActions))
+        assertEquals(0, target.createCount)
     }
 
     @Test
@@ -1048,9 +1182,9 @@ class CopyOnceServiceTest {
         target.workouts.clear()
 
         val preview = service.preview(request)
-        assertEquals(1, preview.copied)
+        assertEquals(0, preview.copied)
         assertEquals(0, preview.moveNotes)
-        assertTrue(preview.skippedWorkouts.none { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
+        assertTrue(preview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
         assertEquals(0, target.noteCreateCount)
     }
 
@@ -1075,7 +1209,7 @@ class CopyOnceServiceTest {
         val target = FakeRepository(Platform.INTERVALS, "icu")
         val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")
         source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker").copy(date = date.plusDays(1)))
-        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(intervalsExternalId = "tp2i:v1:tp:101"))
         val service = CopyOnceService(listOf(source, target), jdbc)
         val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(endDate = date.plusDays(5), copyOnceMoveNotes = true)
         val preview = service.preview(request)
@@ -1148,8 +1282,8 @@ class CopyOnceServiceTest {
         assertTrue(service.preview(request).skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_NOTE_UNCERTAIN })
         target.workouts.clear()
         val missingBoth = service.preview(request)
-        assertEquals(1, missingBoth.copied)
-        assertTrue(missingBoth.skippedWorkouts.none { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
+        assertEquals(0, missingBoth.copied)
+        assertTrue(missingBoth.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
         assertEquals(0, target.noteUpdateCount)
     }
 
@@ -1178,6 +1312,7 @@ class CopyOnceServiceTest {
                 listOf(TrainingType.BIKE), true, sourcePlatform, targetPlatform,
                 trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
                 copyOnceSourceAccount = "source", copyOnceTargetAccount = "target",
+                copyOncePolicyVersion = 1,
             )
             val preview = service.previewScheduledCopyOnce(request)
             assertEquals(today, preview.response.startDate)
@@ -1189,16 +1324,11 @@ class CopyOnceServiceTest {
             target.workouts.clear()
             val restarted = WorkoutService(listOf(source, target), emptyList(), CopyOnceService(listOf(source, target), jdbc))
             val afterMissing = restarted.executeScheduledCopyOnce(request)
-            if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) {
-                assertEquals(1, afterMissing.copied)
-                assertEquals(2, target.createCount)
-            } else {
-                assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterMissing.skippedWorkouts.single().reason)
-                assertEquals(1, target.createCount)
-            }
+            assertEquals(SkippedSyncReason.COPY_ONCE_MISSING, afterMissing.skippedWorkouts.single().reason)
+            assertEquals(1, target.createCount)
             target.account = "other"
             assertThrows(PlatformException::class.java) { restarted.executeScheduledCopyOnce(request) }
-            assertEquals(if (sourcePlatform == Platform.TRAINING_PEAKS && targetPlatform == Platform.INTERVALS) 2 else 1, target.createCount)
+            assertEquals(1, target.createCount)
             jdbc.update("DELETE FROM copy_once_records")
         }
     }
@@ -1218,8 +1348,8 @@ class CopyOnceServiceTest {
         assertThrows(PlatformException::class.java) { service.executeScheduledCopyOnce(request) }
         val restarted = WorkoutService(listOf(source, target), emptyList(), CopyOnceService(listOf(source, target), jdbc))
         val matched = restarted.executeScheduledCopyOnce(request)
-        assertEquals(1, matched.alreadySynced)
-        assertTrue(matched.skippedWorkouts.isEmpty())
+        assertEquals(0, matched.alreadySynced)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, matched.skippedWorkouts.single().reason)
         assertEquals(1, target.createCount)
     }
 
@@ -1260,6 +1390,7 @@ class CopyOnceServiceTest {
                     listOf(TrainingType.BIKE), true, sourcePlatform, targetPlatform,
                     trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
                     copyOnceSourceAccount = "source", copyOnceTargetAccount = "target",
+                    copyOncePolicyVersion = 1,
                 )
                 val repository = Mockito.mock(ScheduleRequestRepository::class.java)
                 val mapper = ObjectMapperFactory.objectMapper()
@@ -1434,7 +1565,11 @@ class CopyOnceServiceTest {
                 val id = workout.details.externalData.intervalsId ?: return@mapNotNull null
                 val workoutDate = workout.date ?: return@mapNotNull null
                 org.freekode.tp2intervals.domain.workout.CopyOnceDestinationEvent(
-                    id, workout.details.name, workoutDate, workout.intervalsExternalId,
+                    id,
+                    workout.details.name,
+                    workoutDate,
+                    workout.intervalsExternalId,
+                    workout.details.description,
                 )
             }
         }
@@ -1467,5 +1602,622 @@ class CopyOnceServiceTest {
         override fun saveWorkoutsToCalendar(workouts: List<Workout>) = error("unused")
         override fun saveWorkoutsToLibrary(libraryContainer: LibraryContainer, workouts: List<Workout>) = error("unused")
         override fun deleteWorkoutsFromCalendar(startDate: LocalDate, endDate: LocalDate) = error("unused")
+    }
+
+    @Test
+    fun `move notes never record an unverified existing match`() {
+        val wrongAccount = "Original\n${CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "other-account", "201")}"
+        val correctAccount = "Original\n${CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")}"
+        for ((description, externalId) in listOf(
+            "Original" to "101",
+            "Original" to "tp2i:v1:tp:101",
+            wrongAccount to "101",
+            wrongAccount to "tp2i:v1:tp:101",
+            correctAccount to "101",
+        )) {
+            val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+            val target = FakeRepository(Platform.INTERVALS, "icu")
+            source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", description))
+            target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(intervalsExternalId = externalId))
+            val service = CopyOnceService(listOf(source, target), jdbc)
+            val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(copyOnceMoveNotes = true)
+
+            val preview = service.preview(request)
+            assertEquals(0, preview.copied)
+            assertEquals(0, preview.trackedDates)
+            assertTrue(preview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_UNCERTAIN })
+            service.execute(request.copy(expectedActions = preview.previewActions))
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM copy_once_records", Int::class.java))
+            assertEquals(0, target.noteCreateCount)
+        }
+    }
+
+    @Test
+    fun `move notes do not add a second claim for an unverified target`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201"))
+        jdbc.update(
+            "INSERT INTO copy_once_records (source_platform, source_account, source_id, target_platform, target_account, state, target_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "TRAINING_PEAKS",
+            "other-account",
+            "102",
+            "INTERVALS",
+            "icu",
+            "CONFIRMED",
+            "201",
+        )
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(copyOnceMoveNotes = true)
+
+        val preview = service.preview(request)
+        assertEquals(0, preview.trackedDates)
+        assertTrue(preview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_UNCERTAIN })
+        service.execute(request.copy(expectedActions = preview.previewActions))
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM copy_once_records WHERE target_id = '201'", Int::class.java))
+    }
+
+    @Test
+    fun `verified link recording rejects a target claimed during execution`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+        val target = FakeRepository(Platform.INTERVALS, "icu")
+        val marker = CopyOnceMarker(Platform.TRAINING_PEAKS, "101", Platform.INTERVALS, "icu", "201")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original\n$marker"))
+        target.workouts.add(targetWorkout(Platform.INTERVALS, "101", "201").copy(intervalsExternalId = "tp2i:v1:tp:101"))
+        val service = CopyOnceService(listOf(source, target), jdbc)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(copyOnceMoveNotes = true)
+        val preview = service.preview(request)
+        assertTrue(preview.previewActions.single().recordsCopyOnceLink)
+        source.beforeLocation = {
+            source.beforeLocation = {}
+            jdbc.update(
+                "INSERT INTO copy_once_records (source_platform, source_account, source_id, target_platform, target_account, state, target_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "TRAINING_PEAKS",
+                "other-account",
+                "102",
+                "INTERVALS",
+                "icu",
+                "CONFIRMED",
+                "201",
+            )
+        }
+
+        assertThrows(PlatformException::class.java) {
+            service.execute(request.copy(expectedActions = preview.previewActions))
+        }
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM copy_once_records WHERE target_id = '201'", Int::class.java))
+    }
+
+    @Test
+    fun `fresh ledger behavior depends on source marker and destination availability`() {
+        for (markerEnabled in listOf(false, true)) {
+            for (destinationState in listOf("present", "missing", "outside")) {
+                val source = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+                val target = FakeRepository(Platform.INTERVALS, "icu")
+                source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+                val writer = newLedger("writer-$markerEnabled-$destinationState.sqlite")
+                val writingService = CopyOnceService(listOf(source, target), writer)
+                val request =
+                    request(Platform.TRAINING_PEAKS, Platform.INTERVALS).copy(
+                        allowCopyOnceSourceWrite = markerEnabled,
+                        copyOnceMoveNotes = true,
+                    )
+                writingService.execute(request.copy(expectedActions = writingService.preview(request).previewActions))
+                target.workouts[0] = target.workouts.single().copy(intervalsExternalId = "tp2i:v1:tp:101")
+                when (destinationState) {
+                    "missing" -> target.workouts.clear()
+                    "outside" -> target.workouts[0] = target.workouts.single().copy(date = date.plusDays(200))
+                }
+                val fresh = newLedger("fresh-$markerEnabled-$destinationState.sqlite")
+                val recovery = CopyOnceService(listOf(source, target), fresh)
+                val preview = recovery.preview(request)
+                if (destinationState == "present" && markerEnabled) {
+                    assertEquals(1, preview.trackedDates)
+                    assertTrue(preview.previewActions.single().recordsCopyOnceLink)
+                    recovery.execute(request.copy(expectedActions = preview.previewActions))
+                    assertEquals("201", fresh.queryForObject("SELECT target_id FROM copy_once_records", String::class.java))
+                    target.workouts.clear()
+                    assertTrue(recovery.preview(request).skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
+                } else if (markerEnabled || destinationState == "present") {
+                    assertEquals(0, preview.copied)
+                    assertEquals(0, preview.trackedDates)
+                    assertTrue(preview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_UNCERTAIN })
+                } else {
+                    assertEquals(1, preview.copied)
+                }
+                assertEquals(1, target.createCount)
+            }
+        }
+    }
+
+    @Test
+    fun `fresh ledger recovery in the reverse direction depends on the marker and destination`() {
+        for (markerEnabled in listOf(false, true)) {
+            for (destinationPresent in listOf(false, true)) {
+                val source = FakeRepository(Platform.INTERVALS, "icu")
+                val target = FakeRepository(Platform.TRAINING_PEAKS, "tp")
+                source.workouts.add(workout(Platform.INTERVALS, "101", "Original"))
+                val writer = newLedger("reverse-writer-$markerEnabled-$destinationPresent.sqlite")
+                val writingService = CopyOnceService(listOf(source, target), writer)
+                val request =
+                    request(Platform.INTERVALS, Platform.TRAINING_PEAKS).copy(
+                        allowCopyOnceSourceWrite = markerEnabled,
+                    )
+                writingService.execute(request.copy(expectedActions = writingService.preview(request).previewActions))
+                if (!destinationPresent) target.workouts.clear()
+                val fresh = newLedger("reverse-fresh-$markerEnabled-$destinationPresent.sqlite")
+                val recovery = CopyOnceService(listOf(source, target), fresh)
+                val preview = recovery.preview(request)
+                when {
+                    markerEnabled && destinationPresent -> {
+                        assertEquals(0, preview.copied)
+                        assertEquals(1, preview.alreadySynced)
+                        assertEquals(0, preview.adopted)
+                        target.workouts.clear()
+                        assertTrue(recovery.preview(request).skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
+                    }
+                    !markerEnabled && destinationPresent -> {
+                        assertEquals(0, preview.copied)
+                        assertEquals(1, preview.adopted)
+                        recovery.execute(request.copy(expectedActions = preview.previewActions))
+                        assertEquals("201", fresh.queryForObject("SELECT target_id FROM copy_once_records", String::class.java))
+                        target.workouts.clear()
+                        assertTrue(recovery.preview(request).skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
+                    }
+                    markerEnabled -> {
+                        assertEquals(0, preview.copied)
+                        assertTrue(preview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
+                    }
+                    else -> assertEquals(1, preview.copied)
+                }
+                assertEquals(1, target.createCount)
+            }
+        }
+    }
+
+    @Test
+    fun `slow scheduled sync serializes concurrent manual HTTP requests and repeated ticks`() {
+        val today = LocalDate.now(ZoneId.of("Pacific/Honolulu"))
+        for ((sourcePlatform, targetPlatform) in listOf(
+            Platform.TRAINING_PEAKS to Platform.INTERVALS,
+            Platform.INTERVALS to Platform.TRAINING_PEAKS,
+        )) {
+            repeat(2) { iteration ->
+                val source = FakeRepository(sourcePlatform, "source")
+                val target = FakeRepository(targetPlatform, "target")
+                source.workouts.add(workout(sourcePlatform, "101", "Scheduled").copy(date = today))
+                target.workouts.add(workout(targetPlatform, "102", "Manual").copy(date = today.plusDays(1)))
+                val ledger = newLedger("queue-$sourcePlatform-$iteration.sqlite")
+                val copyOnce = CopyOnceService(listOf(source, target), ledger)
+                val service = WorkoutService(listOf(source, target), emptyList(), copyOnce)
+                val store = FakeScheduleStore()
+                val mapper = ObjectMapperFactory.objectMapper()
+                val job = WorkoutScheduledJob(service, store.repository, mapper)
+                val web = syncWeb(service, copyOnce, job, mapper)
+                val scheduled =
+                    C2CTodayScheduledRequest(
+                        listOf(TrainingType.BIKE),
+                        true,
+                        sourcePlatform,
+                        targetPlatform,
+                        trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+                        intervalMinutes = 60,
+                    )
+                approveSchedule(web, mapper, scheduled)
+                val overlapping =
+                    request(sourcePlatform, targetPlatform).copy(
+                        startDate = today,
+                        endDate = today,
+                        allowCopyOnceSourceWrite = false,
+                    )
+                val emptyDay = overlapping.copy(startDate = today.plusDays(2), endDate = today.plusDays(2))
+                val reverse =
+                    request(targetPlatform, sourcePlatform).copy(
+                        startDate = today.plusDays(1),
+                        endDate = today.plusDays(1),
+                        allowCopyOnceSourceWrite = false,
+                    )
+                val approvedOverlap = approveManual(web, mapper, overlapping)
+                val approvedEmpty = approveManual(web, mapper, emptyDay)
+                val approvedReverse = approveManual(web, mapper, reverse)
+                val writeStarted = CountDownLatch(1)
+                val releaseWrite = CountDownLatch(1)
+                target.afterCreate = {
+                    writeStarted.countDown()
+                    check(releaseWrite.await(60, TimeUnit.SECONDS))
+                }
+                val executor = Executors.newFixedThreadPool(5)
+                val jobThread = CompletableFuture<Thread>()
+                val manualThreads = List(3) { CompletableFuture<Thread>() }
+                val tickThread = CompletableFuture<Thread>()
+                try {
+                    val scheduledRun =
+                        executor.submit {
+                            jobThread.complete(Thread.currentThread())
+                            job.job()
+                        }
+                    assertTrue(writeStarted.await(30, TimeUnit.SECONDS))
+                    val duringWrite = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar/preview", overlapping)
+                    assertEquals(200, duringWrite.status)
+                    val pendingPreview = mapper.readValue(duringWrite.contentAsString, CopyWorkoutsResponse::class.java)
+                    assertTrue(pendingPreview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_UNCERTAIN })
+                    val requests = listOf(approvedOverlap, approvedEmpty, approvedReverse)
+                    val manuals =
+                        requests.mapIndexed { index, approved ->
+                            executor.submit<org.springframework.mock.web.MockHttpServletResponse> {
+                                manualThreads[index].complete(Thread.currentThread())
+                                postSync(web, mapper, "/api/workout/copy-calendar-to-calendar", approved)
+                            }
+                        }
+                    val repeatedTick =
+                        executor.submit {
+                            tickThread.complete(Thread.currentThread())
+                            job.job()
+                        }
+                    val owner = jobThread.get(30, TimeUnit.SECONDS)
+                    manualThreads.forEach { awaitBlockedBy(it.get(30, TimeUnit.SECONDS), owner, "copyWorkoutsC2C") }
+                    awaitBlockedBy(tickThread.get(30, TimeUnit.SECONDS), owner, "job")
+                    Thread.sleep(5000)
+                    assertTrue(manuals.none { it.isDone })
+                    assertTrue(!repeatedTick.isDone)
+                    assertEquals(1, target.createCount)
+                    assertEquals(0, source.createCount)
+                    releaseWrite.countDown()
+                    scheduledRun.get(30, TimeUnit.SECONDS)
+                    repeatedTick.get(30, TimeUnit.SECONDS)
+                    val responses = manuals.map { it.get(30, TimeUnit.SECONDS) }
+                    assertEquals(409, responses[0].status)
+                    assertTrue(responses[0].contentAsString.contains("current preview"))
+                    assertEquals(200, responses[1].status)
+                    assertEquals(0, mapper.readValue(responses[1].contentAsString, CopyWorkoutsResponse::class.java).copied)
+                    assertEquals(200, responses[2].status)
+                    assertEquals(1, mapper.readValue(responses[2].contentAsString, CopyWorkoutsResponse::class.java).copied)
+                    assertEquals(1, target.createCount)
+                    assertEquals(1, source.createCount)
+                    assertEquals(
+                        2,
+                        ledger.queryForObject("SELECT COUNT(*) FROM copy_once_records WHERE state = 'CONFIRMED'", Int::class.java),
+                    )
+                    assertEquals(2, store.claims.get())
+                    val saved =
+                        mapper.readValue(
+                            requireNotNull(store.result.get()),
+                            org.freekode.tp2intervals.app.workout.schedule.ScheduledSyncResult::class.java,
+                        )
+                    assertTrue(!saved.failed)
+                    assertEquals(0, saved.pendingCopyOnceOperations)
+                } finally {
+                    releaseWrite.countDown()
+                    executor.shutdownNow()
+                    assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `slow failed scheduled write stays pending and queued manual request cannot duplicate it`() {
+        val today = LocalDate.now(ZoneId.of("Pacific/Honolulu"))
+        for ((sourcePlatform, targetPlatform) in listOf(
+            Platform.TRAINING_PEAKS to Platform.INTERVALS,
+            Platform.INTERVALS to Platform.TRAINING_PEAKS,
+        )) {
+            val source = FakeRepository(sourcePlatform, "source")
+            val target = FakeRepository(targetPlatform, "target").apply { failAfterCreate = true }
+            source.workouts.add(workout(sourcePlatform, "101", "Scheduled").copy(date = today))
+            val ledger = newLedger("queue-failure-$sourcePlatform.sqlite")
+            val copyOnce = CopyOnceService(listOf(source, target), ledger)
+            val service = WorkoutService(listOf(source, target), emptyList(), copyOnce)
+            val store = FakeScheduleStore()
+            val mapper = ObjectMapperFactory.objectMapper()
+            val job = WorkoutScheduledJob(service, store.repository, mapper)
+            val web = syncWeb(service, copyOnce, job, mapper)
+            val scheduled =
+                C2CTodayScheduledRequest(
+                    listOf(TrainingType.BIKE),
+                    true,
+                    sourcePlatform,
+                    targetPlatform,
+                    trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+                    intervalMinutes = 60,
+                )
+            approveSchedule(web, mapper, scheduled)
+            val manual =
+                request(sourcePlatform, targetPlatform).copy(
+                    startDate = today,
+                    endDate = today,
+                    allowCopyOnceSourceWrite = false,
+                )
+            val approved = approveManual(web, mapper, manual)
+            val writeStarted = CountDownLatch(1)
+            val releaseWrite = CountDownLatch(1)
+            target.afterCreate = {
+                writeStarted.countDown()
+                check(releaseWrite.await(60, TimeUnit.SECONDS))
+            }
+            val executor = Executors.newFixedThreadPool(2)
+            val jobThread = CompletableFuture<Thread>()
+            val manualThread = CompletableFuture<Thread>()
+            try {
+                val scheduledRun =
+                    executor.submit {
+                        jobThread.complete(Thread.currentThread())
+                        job.job()
+                    }
+                assertTrue(writeStarted.await(30, TimeUnit.SECONDS))
+                val pendingManual =
+                    executor.submit<org.springframework.mock.web.MockHttpServletResponse> {
+                        manualThread.complete(Thread.currentThread())
+                        postSync(web, mapper, "/api/workout/copy-calendar-to-calendar", approved)
+                    }
+                awaitBlockedBy(manualThread.get(30, TimeUnit.SECONDS), jobThread.get(30, TimeUnit.SECONDS), "copyWorkoutsC2C")
+                releaseWrite.countDown()
+                scheduledRun.get(30, TimeUnit.SECONDS)
+                assertEquals(409, pendingManual.get(30, TimeUnit.SECONDS).status)
+                val saved =
+                    mapper.readValue(
+                        requireNotNull(store.result.get()),
+                        org.freekode.tp2intervals.app.workout.schedule.ScheduledSyncResult::class.java,
+                    )
+                assertTrue(saved.failed)
+                assertEquals(
+                    org.freekode.tp2intervals.app.workout.schedule.ScheduledSyncFailureReason.COPY_ONCE_PENDING,
+                    saved.failureReason,
+                )
+                assertEquals(1, saved.pendingCopyOnceOperations)
+                val retry = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar/preview", manual)
+                assertEquals(200, retry.status)
+                val retryPreview = mapper.readValue(retry.contentAsString, CopyWorkoutsResponse::class.java)
+                assertEquals(0, retryPreview.copied)
+                assertTrue(retryPreview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_UNCERTAIN })
+                val retried =
+                    postSync(
+                        web,
+                        mapper,
+                        "/api/workout/copy-calendar-to-calendar",
+                        manual.copy(expectedActions = retryPreview.previewActions),
+                    )
+                assertEquals(200, retried.status)
+                assertEquals(0, mapper.readValue(retried.contentAsString, CopyWorkoutsResponse::class.java).copied)
+                assertEquals(1, target.createCount)
+                assertEquals("PENDING", ledger.queryForObject("SELECT state FROM copy_once_records", String::class.java))
+            } finally {
+                releaseWrite.countDown()
+                executor.shutdownNow()
+                assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test
+    fun `daily copy once preserves edits moves and deleted copies through HTTP`() {
+        val today = LocalDate.now(ZoneId.of("Pacific/Honolulu"))
+        for ((sourcePlatform, targetPlatform) in listOf(
+            Platform.TRAINING_PEAKS to Platform.INTERVALS,
+            Platform.INTERVALS to Platform.TRAINING_PEAKS,
+        )) {
+            val source = FakeRepository(sourcePlatform, "source")
+            val target = FakeRepository(targetPlatform, "target")
+            source.workouts.add(workout(sourcePlatform, "101", "Original").copy(date = today))
+            val ledger = newLedger("daily-$sourcePlatform.sqlite")
+            val copyOnce = CopyOnceService(listOf(source, target), ledger)
+            val service = WorkoutService(listOf(source, target), emptyList(), copyOnce)
+            val mapper = ObjectMapperFactory.objectMapper()
+            val web = syncWeb(service, copyOnce, WorkoutScheduledJob(service, FakeScheduleStore().repository, mapper), mapper)
+            val manual =
+                request(sourcePlatform, targetPlatform).copy(
+                    startDate = today,
+                    endDate = today,
+                    allowCopyOnceSourceWrite = false,
+                )
+            val first = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar", approveManual(web, mapper, manual))
+            assertEquals(200, first.status)
+            assertEquals(1, mapper.readValue(first.contentAsString, CopyWorkoutsResponse::class.java).copied)
+            val existing = target.workouts.single()
+            target.workouts[0] = existing.copy(details = existing.details.copy(name = "User edit"))
+            val original = source.workouts.single()
+            source.workouts[0] = original.copy(details = original.details.copy(name = "Updated source"))
+            val repeated = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar", approveManual(web, mapper, manual))
+            assertEquals(200, repeated.status)
+            assertEquals(0, mapper.readValue(repeated.contentAsString, CopyWorkoutsResponse::class.java).copied)
+            assertEquals(
+                "User edit",
+                target.workouts
+                    .single()
+                    .details.name,
+            )
+            target.workouts[0] = target.workouts.single().copy(date = today.plusDays(2))
+            val moved = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar", approveManual(web, mapper, manual))
+            assertEquals(200, moved.status)
+            assertEquals(0, mapper.readValue(moved.contentAsString, CopyWorkoutsResponse::class.java).copied)
+            assertEquals(today.plusDays(2), target.workouts.single().date)
+            target.workouts.clear()
+            val missing = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar/preview", manual)
+            assertEquals(200, missing.status)
+            val preview = mapper.readValue(missing.contentAsString, CopyWorkoutsResponse::class.java)
+            assertTrue(preview.skippedWorkouts.any { it.reason == SkippedSyncReason.COPY_ONCE_MISSING })
+            val executed =
+                postSync(web, mapper, "/api/workout/copy-calendar-to-calendar", manual.copy(expectedActions = preview.previewActions))
+            assertEquals(200, executed.status)
+            assertEquals(0, mapper.readValue(executed.contentAsString, CopyWorkoutsResponse::class.java).copied)
+            assertEquals(1, target.createCount)
+        }
+    }
+
+    @Test
+    fun `stale reconciliation previews return conflict without writing`() {
+        for (mode in listOf(TrainerRoadSyncMode.ADD_MISSING, TrainerRoadSyncMode.MIRROR)) {
+            val source = FakeRepository(Platform.INTERVALS, "source")
+            val target = FakeRepository(Platform.TRAINING_PEAKS, "target")
+            source.workouts.add(workout(Platform.INTERVALS, "101", "Original"))
+            val copyOnce = CopyOnceService(listOf(source, target), newLedger("preview-conflict-$mode.sqlite"))
+            val service = WorkoutService(listOf(source, target), emptyList(), copyOnce)
+            val mapper = ObjectMapperFactory.objectMapper()
+            val web = syncWeb(service, copyOnce, WorkoutScheduledJob(service, FakeScheduleStore().repository, mapper), mapper)
+            val request =
+                request(Platform.INTERVALS, Platform.TRAINING_PEAKS).copy(
+                    trainerRoadSyncMode = mode,
+                    allowStaleRemoval = mode == TrainerRoadSyncMode.MIRROR,
+                )
+            val approved = approveManual(web, mapper, request)
+            val original = source.workouts.single()
+            source.workouts[0] = original.copy(details = original.details.copy(name = "Changed"))
+
+            val response = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar", approved)
+
+            assertEquals(409, response.status)
+            assertTrue(response.contentAsString.contains("preview again"))
+            assertEquals(0, target.createCount)
+            assertTrue(target.workouts.isEmpty())
+        }
+    }
+
+    @Test
+    fun `missing copy once preview is a conflict but other platform errors remain server errors`() {
+        val source = FakeRepository(Platform.TRAINING_PEAKS, "source")
+        val target = FakeRepository(Platform.INTERVALS, "target")
+        source.workouts.add(workout(Platform.TRAINING_PEAKS, "101", "Original"))
+        val copyOnce = CopyOnceService(listOf(source, target), newLedger("preview-status.sqlite"))
+        val service = WorkoutService(listOf(source, target), emptyList(), copyOnce)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val web = syncWeb(service, copyOnce, WorkoutScheduledJob(service, FakeScheduleStore().repository, mapper), mapper)
+        val request = request(Platform.TRAINING_PEAKS, Platform.INTERVALS)
+
+        val missing = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar", request)
+        val invalid =
+            postSync(
+                web,
+                mapper,
+                "/api/workout/copy-calendar-to-calendar/preview",
+                request.copy(startDate = date.plusDays(1)),
+            )
+
+        assertEquals(409, missing.status)
+        assertTrue(missing.contentAsString.contains("preview again"))
+        assertEquals(500, invalid.status)
+        assertEquals(0, target.createCount)
+    }
+
+    private class FakeScheduleStore {
+        val saved =
+            java.util.concurrent.atomic
+                .AtomicReference<ScheduleRequestEntity?>()
+        val result =
+            java.util.concurrent.atomic
+                .AtomicReference<String?>()
+        val claims =
+            java.util.concurrent.atomic
+                .AtomicInteger()
+        val repository: ScheduleRequestRepository =
+            Mockito.mock(ScheduleRequestRepository::class.java) { call ->
+                when (call.method.name) {
+                    "findAll" -> listOfNotNull(saved.get())
+                    "findByRequestJson" -> null
+                    "save" -> {
+                        val entity = call.getArgument<ScheduleRequestEntity>(0)
+                        ScheduleRequestEntity(1, entity.requestJson).also { saved.set(it) }
+                    }
+                    "claimDueAttempt" -> if (claims.incrementAndGet() == 1) 1 else 0
+                    "updateLastResult" -> {
+                        result.set(call.getArgument(1))
+                        1
+                    }
+                    else -> Mockito.RETURNS_DEFAULTS.answer(call)
+                }
+            }
+    }
+
+    private fun syncWeb(
+        service: WorkoutService,
+        copyOnce: CopyOnceService,
+        job: WorkoutScheduledJob,
+        mapper: tools.jackson.databind.json.JsonMapper,
+    ): org.springframework.test.web.servlet.MockMvc =
+        org.springframework.test.web.servlet.setup.MockMvcBuilders
+            .standaloneSetup(
+                org.freekode.tp2intervals.rest.workout
+                    .WorkoutController(service, copyOnce),
+                org.freekode.tp2intervals.rest.workout
+                    .WorkoutScheduledJobController(job),
+            ).setControllerAdvice(
+                org.freekode.tp2intervals.rest
+                    .RestResponseEntityExceptionHandler(),
+            ).setMessageConverters(
+                org.springframework.http.converter.json
+                    .JacksonJsonHttpMessageConverter(mapper),
+            ).build()
+
+    private fun postSync(
+        web: org.springframework.test.web.servlet.MockMvc,
+        mapper: tools.jackson.databind.json.JsonMapper,
+        path: String,
+        request: Any,
+    ): org.springframework.mock.web.MockHttpServletResponse =
+        web
+            .perform(
+                org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .post(path)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content(mapper.writeValueAsString(request)),
+            ).andReturn()
+            .response
+
+    private fun approveManual(
+        web: org.springframework.test.web.servlet.MockMvc,
+        mapper: tools.jackson.databind.json.JsonMapper,
+        request: CopyFromCalendarToCalendarRequest,
+    ): CopyFromCalendarToCalendarRequest {
+        val preview = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar/preview", request)
+        assertEquals(200, preview.status, preview.contentAsString)
+        return request.copy(expectedActions = mapper.readValue(preview.contentAsString, CopyWorkoutsResponse::class.java).previewActions)
+    }
+
+    private fun approveSchedule(
+        web: org.springframework.test.web.servlet.MockMvc,
+        mapper: tools.jackson.databind.json.JsonMapper,
+        request: C2CTodayScheduledRequest,
+    ) {
+        val preview = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar/schedule/preview", request)
+        assertEquals(200, preview.status)
+        val token = mapper.readTree(preview.contentAsString).path("token").asString()
+        val created = postSync(web, mapper, "/api/workout/copy-calendar-to-calendar/schedule", request.copy(copyOncePreviewToken = token))
+        assertEquals(200, created.status)
+    }
+
+    private fun awaitBlockedBy(
+        blocked: Thread,
+        owner: Thread,
+        method: String,
+    ) {
+        val threads = ManagementFactory.getThreadMXBean()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (true) {
+            val info = threads.getThreadInfo(blocked.threadId(), 32)
+            if (info != null &&
+                info.threadState == Thread.State.BLOCKED &&
+                info.lockOwnerId == owner.threadId() &&
+                info.stackTrace.any { it.methodName == method }
+            ) {
+                return
+            }
+            if (!blocked.isAlive || System.nanoTime() >= deadline) {
+                throw AssertionError("Expected $method to wait for the other sync; thread state: $info")
+            }
+            Thread.sleep(10)
+        }
+    }
+
+    private fun newLedger(name: String): JdbcTemplate {
+        val createTable =
+            requireNotNull(
+                jdbc.queryForObject(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'copy_once_records'",
+                    String::class.java,
+                ),
+            )
+        val fresh = JdbcTemplate(SQLiteDataSource().apply { url = "jdbc:sqlite:${temp.resolve(name)}" })
+        fresh.execute(createTable)
+        return fresh
     }
 }

@@ -278,6 +278,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
         assertThat(savedRequest.copyOnceSourceAccount).isEqualTo("tp-account")
         assertThat(savedRequest.copyOnceTargetAccount).isEqualTo("icu-account")
         assertThat(savedRequest.copyOncePreviewToken).isNull()
+        assertThat(savedRequest.copyOncePolicyVersion).isEqualTo(1)
     }
 
     @Test
@@ -325,6 +326,37 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
     }
 
     @Test
+    fun `previously approved copy once schedules require reapproval for the new policy`() {
+        val service = mockService()
+        val repository = mock(ScheduleRequestRepository::class.java)
+        val mapper = ObjectMapperFactory.objectMapper()
+        val request =
+            C2CTodayScheduledRequest(
+                listOf(TrainingType.BIKE),
+                true,
+                Platform.TRAINING_PEAKS,
+                Platform.INTERVALS,
+                trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
+                copyOnceSourceAccount = "tp",
+                copyOnceTargetAccount = "icu",
+            )
+        `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
+        `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)
+
+        WorkoutScheduledJob(service, repository, mapper).job()
+
+        verify(service, org.mockito.Mockito.never()).executeScheduledCopyOnce(request)
+        val saved =
+            org.mockito.Mockito
+                .mockingDetails(repository)
+                .invocations
+                .single { it.method.name == "updateLastResult" }
+        val result = mapper.readValue(saved.arguments[1] as String, ScheduledSyncResult::class.java)
+        assertThat(result.failed).isTrue()
+        assertThat(result.failureReason).isEqualTo(ScheduledSyncFailureReason.COPY_ONCE_REAPPROVAL_REQUIRED)
+    }
+
+    @Test
     fun `scheduled copy once records skips for review`() {
         val service = mockService()
         val repository = mock(ScheduleRequestRepository::class.java)
@@ -339,6 +371,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
                 intervalMinutes = 60,
                 copyOnceSourceAccount = "tp",
                 copyOnceTargetAccount = "icu",
+                copyOncePolicyVersion = 1,
             )
         val today = LocalDate.now()
         val skipped = SkippedSyncWorkout(today, "Workout", null, emptyList(), SkippedSyncReason.COPY_ONCE_MISSING)
@@ -372,6 +405,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
                 trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
                 copyOnceSourceAccount = "tp",
                 copyOnceTargetAccount = "icu",
+                copyOncePolicyVersion = 1,
             )
         val today = LocalDate.now()
         `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
@@ -634,6 +668,7 @@ class WorkoutJobSchedulerIT : BaseSpringITConfig() {
                 intervalMinutes = 60,
                 copyOnceSourceAccount = "tp",
                 copyOnceTargetAccount = "icu",
+                copyOncePolicyVersion = 1,
             )
         `when`(repository.findAll()).thenReturn(listOf(ScheduleRequestEntity(1, mapper.writeValueAsString(request))))
         `when`(repository.claimDueAttempt(anyInt(), anyLong(), anyLong())).thenReturn(1)

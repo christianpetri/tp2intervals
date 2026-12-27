@@ -45,6 +45,24 @@ repeat preview proposed no addition. All four test workouts were removed and
 verified absent. Mirror, scheduling, Premium notes, attachments and plans were
 not tested.
 
+On 2026-12-27, a no-write TrainingPeaks -> Intervals.icu Add Missing preview
+was run with a locally configured account reporting Premium. One-day previews
+for tomorrow, seven days ahead and 30 days ahead found no workouts; previewing
+the full 30-day range returned one proposed addition. This confirms future
+calendar data was visible to the app for that account. The preview does not
+test writes, workout-data fidelity, Mirror, scheduling, or the future-write
+cutoff. The limited direct-API write test below covers only basic
+create/read/delete. No account or workout identifiers were retained in this
+observation.
+
+Later on 2026-12-27, a minimal disposable Ride was created directly through
+the TrainingPeaks fitness v6 API on the same Premium account. The v6 single-
+workout read returned the requested date, noon planned time, and 15-minute
+duration; the workout was deleted with HTTP 200 and verified absent from the
+v7 calendar list. This verifies only a basic direct-API create/read/delete.
+It does not test update, structured workout data, planned metrics, or the
+application's sync flow. No account or workout identifiers were retained.
+
 ## Safety and preparation
 
 - Prefer disposable accounts and a test date containing only test workouts.

@@ -1,5 +1,6 @@
 package org.freekode.tp2intervals.rest.workout
 
+import io.swagger.v3.oas.annotations.Operation
 import org.freekode.tp2intervals.app.workout.CopyFromCalendarToCalendarRequest
 import org.freekode.tp2intervals.app.workout.CopyFromCalendarToLibraryRequest
 import org.freekode.tp2intervals.app.workout.CopyFromLibraryToLibraryRequest
@@ -22,14 +23,27 @@ class WorkoutController(
     private val copyOnceService: CopyOnceService,
 ) {
     @GetMapping("/api/workout/copy-once/default-window")
+    @Operation(summary = "Get the default Copy once matching window")
     fun copyOnceDefaultWindow(): CopyOnceDefaultWindow = copyOnceService.defaultWindow()
 
     @PostMapping("/api/workout/copy-calendar-to-calendar")
+    @Operation(
+        summary = "Copy or reconcile calendar workouts",
+        description =
+            "Writes to provider calendars. Preview and obtain explicit approval before execution. " +
+                "Mirror can update or delete workouts; execution is not transactional.",
+    )
     fun copyWorkoutsFromCalendarToCalendar(
         @RequestBody request: CopyFromCalendarToCalendarRequest,
     ): CopyWorkoutsResponse = workoutService.copyWorkoutsC2C(request)
 
     @PostMapping("/api/workout/copy-calendar-to-calendar/preview")
+    @Operation(
+        summary = "Preview a calendar sync without writing",
+        description =
+            "Requires trainerRoadSyncMode. Review previewActions and skipped workouts before execution; " +
+                "pass the reviewed actions as expectedActions to detect a changed plan.",
+    )
     fun previewCalendarSync(
         @RequestBody request: CopyFromCalendarToCalendarRequest,
     ): CopyWorkoutsResponse = workoutService.previewTrainerRoadSync(request)
@@ -40,11 +54,13 @@ class WorkoutController(
     ): LocalDate = workoutService.calendarFeedToday(targetPlatform)
 
     @PostMapping("/api/workout/copy-calendar-to-library")
+    @Operation(summary = "Copy calendar workouts to a library or plan", description = "Writes to the target provider.")
     fun copyWorkoutsFromCalendarToLibrary(
         @RequestBody request: CopyFromCalendarToLibraryRequest,
     ): CopyWorkoutsResponse = workoutService.copyWorkoutsC2L(request)
 
     @PostMapping("/api/workout/copy-library-to-library")
+    @Operation(summary = "Copy a workout between libraries", description = "Writes to the target provider.")
     fun copyWorkoutFromLibraryToLibrary(
         @RequestBody request: CopyFromLibraryToLibraryRequest,
     ): CopyWorkoutsResponse = workoutService.copyWorkoutL2L(request)
@@ -69,6 +85,7 @@ class WorkoutController(
             }
 
     @DeleteMapping("/api/workout")
+    @Operation(summary = "Delete calendar workouts", description = "Destructive: obtain explicit approval before deletion.")
     fun deleteWorkoutsFromCalendar(
         @RequestBody request: DeleteWorkoutRequestDTO,
     ) {

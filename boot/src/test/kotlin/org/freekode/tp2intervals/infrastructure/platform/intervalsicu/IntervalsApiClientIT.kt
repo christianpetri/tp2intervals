@@ -4,6 +4,7 @@ import com.github.tomakehurst.wiremock.client.WireMock.*
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension
 import org.freekode.tp2intervals.app.workout.CopyFromCalendarToCalendarRequest
+import org.freekode.tp2intervals.app.workout.SkippedSyncReason
 import org.freekode.tp2intervals.app.workout.TrainerRoadSyncMode
 import org.freekode.tp2intervals.app.workout.WorkoutService
 import org.freekode.tp2intervals.app.workout.schedule.C2CTodayScheduledRequest
@@ -495,7 +496,7 @@ class IntervalsApiClientIT {
     }
 
     @Test
-    fun `copy once creates another event when a legacy description marker has no external ID`() {
+    fun `copy once reviews a legacy description marker without creating another event`() {
         val collection = "/api/v1/athlete/i112233/events"
         val tpBase = "/fitness/v6/athletes/123/workouts"
         val original =
@@ -582,21 +583,16 @@ class IntervalsApiClientIT {
             )
 
         val preview = workoutService.previewTrainerRoadSync(request)
-        assertEquals(1, preview.copied)
+        assertEquals(0, preview.copied)
         assertEquals(0, preview.alreadySynced)
+        assertEquals(SkippedSyncReason.COPY_ONCE_UNCERTAIN, preview.skippedWorkouts.single().reason)
         workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
-        assertEquals(1, workoutService.previewTrainerRoadSync(request).alreadySynced)
-
-        wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
-        wireMock.verify(
-            postRequestedFor(urlEqualTo(collection))
-                .withRequestBody(matchingJsonPath("$.external_id", equalTo("tp2i:v1:tp:945680"))),
-        )
+        wireMock.verify(0, postRequestedFor(urlEqualTo(collection)))
         wireMock.verify(0, putRequestedFor(urlEqualTo("$collection/945681")))
     }
 
     @Test
-    fun `copy once can duplicate a confirmed event that is not returned by the event list`() {
+    fun `copy once does not duplicate a confirmed event omitted by the event list`() {
         val collection = "/api/v1/athlete/i112233/events"
         val tpBase = "/fitness/v6/athletes/123/workouts"
         val original =
@@ -653,14 +649,16 @@ class IntervalsApiClientIT {
                 trainerRoadSyncMode = TrainerRoadSyncMode.COPY_ONCE,
             )
 
-        repeat(2) {
-            val preview = workoutService.previewTrainerRoadSync(request)
-            assertEquals(1, preview.copied)
-            workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions))
-        }
+        val initial = workoutService.previewTrainerRoadSync(request)
+        assertEquals(1, initial.copied)
+        workoutService.copyWorkoutsC2C(request.copy(expectedActions = initial.previewActions))
+        val afterOmission = workoutService.previewTrainerRoadSync(request)
+        assertEquals(0, afterOmission.copied)
+        assertEquals(1, afterOmission.skipped)
+        workoutService.copyWorkoutsC2C(request.copy(expectedActions = afterOmission.previewActions))
 
         wireMock.verify(
-            2,
+            1,
             postRequestedFor(urlEqualTo(collection))
                 .withRequestBody(matchingJsonPath("$.external_id", equalTo("tp2i:v1:tp:945690"))),
         )
@@ -860,8 +858,8 @@ class IntervalsApiClientIT {
         workoutService.copyWorkoutsC2C(request.copy(expectedActions = preview.previewActions, allowCopyOnceSourceWrite = true))
         val afterDeletion = workoutService.previewTrainerRoadSync(request)
 
-        assertEquals(1, afterDeletion.copied)
-        assertEquals(0, afterDeletion.skipped)
+        assertEquals(0, afterDeletion.copied)
+        assertEquals(1, afterDeletion.skipped)
         wireMock.verify(1, postRequestedFor(urlEqualTo(collection)))
         wireMock.verify(
             postRequestedFor(urlEqualTo(collection))

@@ -24,7 +24,7 @@ owns it, and other apps or people may also change either calendar.
 | Behaviour | Existing match | Missing copy | Moved workout |
 | --- | --- | --- | --- |
 | **Add missing** (default) | Left unchanged, even if its content differs. | May be created again when no match is found. | A clear match can be left alone even on another date, subject to the search and matching limits below. |
-| **Copy once** (TrainingPeaks ↔ Intervals.icu) | A confirmed copy is left unchanged. | TrainingPeaks → Intervals.icu may recreate a missing copy when no matching external ID is found. In the reverse direction, a recorded missing copy is skipped for review. | The copy is not moved. A manual TrainingPeaks → Intervals.icu sync can optionally add a note. |
+| **Copy new (preserve edits)** / Copy once (TrainingPeaks ↔ Intervals.icu) | A confirmed copy is left unchanged. | A recorded missing or inaccessible copy is skipped for review. An unrecorded copy may still be duplicated. | The copy is not moved. A manual TrainingPeaks → Intervals.icu sync can optionally add a note. |
 | **Mirror** | An eligible changed match can be updated, overwriting manual edits. | A missing workout can be added; eligible stale workouts may be removed, depending on the destination. | A clear stable-ID match can be moved; ambiguous matches are skipped. |
 
 These are not guarantees against duplicates or lost edits. Availability and
@@ -71,6 +71,14 @@ matches are skipped for review; existing IDs are not automatically rewritten.
 Mirror will not update a raw numeric ID unless the event description also has a
 clear matching TrainingPeaks ID. A raw ID could belong to another integration.
 
+For Intervals.icu → TrainingPeaks Add missing and Mirror, an Intervals workout
+that references a TrainingPeaks workout but has no confirmed reverse link is
+skipped for review, even if the referenced workout is missing or outside the
+selected range. This avoids copying an original back to its own calendar;
+it also means that such a missing workout is not automatically recreated.
+Mirror does not remove a TrainingPeaks workout referenced by an Intervals source
+when the reverse identities disagree.
+
 ## Recurring jobs
 
 Scheduled jobs use the timezone in Configuration under General when set (for
@@ -102,22 +110,26 @@ Source workouts are read-only by default. An optional checkbox allows adding a l
 source description when creating a copy or recording an existing match; it is initially unchecked,
 is cleared when changing direction or leaving Copy once, and does not add markers to previously recorded links.
 When enabled for a manual sync, the preview identifies each original workout where a tracking code will be attempted.
-Copy once may record destination IDs in the local database for preview, notes, audit, or recovery. For
-TrainingPeaks → Intervals.icu, however, that local history never decides whether a workout was copied:
-only an Intervals.icu event whose `external_id` equals `tp2i:v1:tp:<workout-id>` or the older raw
-TrainingPeaks workout ID qualifies. New copies store the prefixed ID. Descriptions alone are not
-treated as equivalent identities. Multiple matches, including one of each format, are skipped for review.
-Copies made by older app versions may contain only a description marker and no `external_id`;
-Copy once does not recognize those copies and may create duplicates. Review the preview before syncing
-or scheduling. No automatic migration is provided.
+Copy once stores account-scoped destination IDs in the local database. A recorded copy that is absent
+from the list is checked by ID when possible and is not automatically recreated. A conflicting match
+or an unresolved write is skipped for review; the original record is preserved. For TrainingPeaks →
+Intervals.icu, matching events use `tp2i:v1:tp:<workout-id>` or an older raw TrainingPeaks workout ID
+in `external_id`. New copies use the prefixed ID. Multiple matches are skipped.
+Description-only markers and source tracking codes are treated as possible links requiring review,
+not proof that a copy exists. Some older copies lack recognizable identifiers and can still be duplicated.
+When a TrainingPeaks source tracking code and a prefixed Intervals.icu external ID identify the
+same event and account, the preview can offer to record that link locally. The app rechecks both
+calendars before recording it; conflicting local records are skipped for review. The preview labels
+this action **Record verified copy link**. A prefixed external ID alone does not identify the
+TrainingPeaks account and is not recorded automatically.
 For a one-time sync, select the source date range using the normal range controls. The destination
 search extends the configured lookback before the selected start and lookahead after the selected end.
 Both values default to 90 days and can be set independently from 1 to 365 in the Copy once options.
 The list endpoint does not filter by `external_id`; the app lists WORKOUT events in that range and
 compares IDs client-side. A match is skipped regardless of date or local history. If its date differs
 from the TrainingPeaks workout, the preview shows the mismatch for manual review and does not move or
-update the Intervals.icu event. If there is no matching external ID inside the search window, the
-workout is copied unless an unresolved pending write requires review. Copies outside the search window may therefore be duplicated.
+update the Intervals.icu event. A workout with no recorded link or identifiable candidate may be copied.
+Unrecorded copies outside the search window may therefore be duplicated.
 This window is independent of the selected source range. No workouts outside the source range are copied.
 
 ### Move notes
@@ -130,7 +142,9 @@ to update the check time. If the copy is missing or inaccessible, no new note is
 created. Existing notes without a check time remain unchanged until another note
 update is needed. New copies and adopted matches record their source date. Existing
 links created before last-date tracking require confirmation to record their current
-date first; earlier moves cannot be inferred. When the source moves onto the copy's
+date first; earlier moves cannot be inferred. An unrecorded match must meet the verified-link
+requirements above before move-note tracking can record it; otherwise it is skipped for review.
+When the source moves onto the copy's
 date, confirmation records the new source date without creating a note. If a move note
 already exists, it is updated to say the dates match again. Later moves are compared
 with that last confirmed date. Notes are updated on later changes only when the
@@ -154,7 +168,8 @@ If no destination match is found, the pending note also blocks a new copy until 
 Back up the database: losing it or restoring an older backup can cause
 another copy. For Intervals.icu → TrainingPeaks, a confirmed source marker can help identify a copy
 after database loss, but cannot recover every uncertain write. For TrainingPeaks → Intervals.icu,
-the source marker is not used for duplicate checks. The source marker write is not atomic with the destination creation
+a source marker without a matching external ID is flagged for review, not trusted as a confirmed link.
+The source marker write is not atomic with the destination creation
 or with other edits. Separate app
 instances using different databases and external integrations are not coordinated. Other sync modes,
 including scheduled jobs, can still alter workouts or recreate missing ones.
@@ -164,8 +179,9 @@ including scheduled jobs, can still alter workouts or recreate missing ones.
 To schedule Copy once, preview and confirm today's job first. Each run uses the configured timezone,
 or the Intervals.icu athlete's timezone when no override is set, and rechecks the calendars.
 Uncertain writes are skipped for review.
-TrainingPeaks → Intervals.icu may recreate a missing copy if no matching external ID is found;
-in the reverse direction, recorded missing copies are skipped.
+Recorded missing or inaccessible copies are skipped in both directions.
+Existing Copy once jobs approved under the old behavior are paused; delete and recreate each job
+after reviewing a fresh preview.
 Future runs may copy new workouts automatically. The job is bound to the approved calendar accounts;
 if either account changes, delete and recreate the job after a new preview. The selected manual date
 range does not apply. For TrainingPeaks → Intervals.icu, each run searches using the configured
@@ -230,8 +246,10 @@ available actual activity metrics, workouts that appear completed or whose compl
 each workout before changing it. The provider does not offer verified atomic conditional writes:
 a workout completed between that check and the write could still be changed. Future writes may require
 TrainingPeaks Premium.
-TrainingPeaks reconciliation uses unofficial API endpoints; planned time writes, update and create
-responses have not been verified against a disposable account. In one limited direct-API test on a
+TrainingPeaks reconciliation uses unofficial API endpoints. One minimal direct-API test on a Premium
+account created, read back and deleted a simple 15-minute workout with a planned noon start; the
+planned date, time and duration were retained. This did not test updates, structured workout data,
+planned metrics or the application sync flow. In one limited direct-API test on a
 Basic account, test workouts for yesterday, today, tomorrow and eight days earlier were created,
 updated and deleted; creation two days ahead returned HTTP 402. This did not test the full sync,
 the midnight cutoff, completed workouts or other accounts. Separate single-workout Add missing
@@ -294,6 +312,9 @@ longer used.
 Their latest run and any warnings are displayed with the scheduled job.
 Manual and scheduled calendar syncs are serialized within one application instance; do not run multiple
 instances against the same calendar concurrently. This is not a per-account or cross-process queue.
+Waiting requests are not a durable or first-in-first-out queue. If another sync changes an approved
+manual preview while it waits, that request stops with a conflict; preview and confirm again before
+retrying. The API reports this as HTTP 409.
 Changes are not transactional: if a request fails, earlier changes may already have succeeded.
 
 For a step-by-step endpoint and data-fidelity check, see

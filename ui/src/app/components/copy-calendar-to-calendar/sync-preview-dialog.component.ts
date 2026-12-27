@@ -18,7 +18,7 @@ export interface SkippedSyncWorkout {
   relatedDate?: string | null;
   destinationCheck?: 'NOT_FOUND_OR_INACCESSIBLE' | 'LOOKUP_FAILED' | 'MULTIPLE_MATCHES' | null;
   possibleDestinations?: Array<{id: string, date: string}>;
-  reason: 'DUPLICATE_TRAINERROAD_ID' | 'DUPLICATE_SOURCE_ID' | 'DUPLICATE_INTERVALS_ID' | 'CONFLICTING_TRAINERROAD_ID' | 'CONFLICTING_TRAINERROAD_OCCURRENCE_ID' | 'PROTECTED_EVENT' | 'UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID' | 'UNIDENTIFIED_ACTIVITY' | 'UNVERIFIED_SOURCE_DELETION' | 'COPY_ONCE_UNCERTAIN' | 'COPY_ONCE_MISSING' | 'COPY_ONCE_TARGET_OUTSIDE_WINDOW' | 'COPY_ONCE_SOURCE_OUTSIDE_WINDOW' | 'COPY_ONCE_NOTE_UNCERTAIN' | 'COPY_ONCE_NOTE_OUTSIDE_WINDOW' | 'COPY_ONCE_SOURCE_DATE_CHANGED' | 'COPY_ONCE_DATES_DIFFER' | 'COPY_ONCE_INVALID_SOURCE_ID';
+  reason: 'DUPLICATE_TRAINERROAD_ID' | 'DUPLICATE_SOURCE_ID' | 'DUPLICATE_INTERVALS_ID' | 'CONFLICTING_TRAINERROAD_ID' | 'CONFLICTING_TRAINERROAD_OCCURRENCE_ID' | 'PROTECTED_EVENT' | 'REFERENCED_TRAININGPEAKS_WORKOUT' | 'UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID' | 'UNIDENTIFIED_ACTIVITY' | 'UNVERIFIED_SOURCE_DELETION' | 'COPY_ONCE_UNCERTAIN' | 'COPY_ONCE_MISSING' | 'COPY_ONCE_TARGET_OUTSIDE_WINDOW' | 'COPY_ONCE_SOURCE_OUTSIDE_WINDOW' | 'COPY_ONCE_NOTE_UNCERTAIN' | 'COPY_ONCE_NOTE_OUTSIDE_WINDOW' | 'COPY_ONCE_SOURCE_DATE_CHANGED' | 'COPY_ONCE_DATES_DIFFER' | 'COPY_ONCE_INVALID_SOURCE_ID';
 }
 
 export interface MatchedSyncWorkout {
@@ -54,6 +54,7 @@ export function describeSkippedReason(workout: SkippedSyncWorkout): string {
     CONFLICTING_TRAINERROAD_ID: 'TrainingPeaks and Intervals.icu have conflicting TrainerRoad IDs',
     CONFLICTING_TRAINERROAD_OCCURRENCE_ID: 'source and destination have conflicting TrainerRoad occurrence IDs',
     PROTECTED_EVENT: `destination workout needs review; check its ${sourceName} ID and workout details`,
+    REFERENCED_TRAININGPEAKS_WORKOUT: 'Intervals.icu references a TrainingPeaks workout without a confirmed reverse link; review before copying',
     UNVERIFIED_TRAININGPEAKS_EXTERNAL_ID: 'raw external ID has no matching TrainingPeaks description marker; Mirror will not update it until reviewed',
     UNIDENTIFIED_ACTIVITY: 'stale removal was paused due to an activity without an ID (older policy)',
     UNVERIFIED_SOURCE_DELETION: 'source deletion cannot be verified; review before removing',
@@ -65,7 +66,7 @@ export function describeSkippedReason(workout: SkippedSyncWorkout): string {
           ? 'could not check the recorded destination; its location is unknown; review before retrying'
           : workout.destinationCheck === 'MULTIPLE_MATCHES'
             ? 'multiple events match the recorded destination ID; its location is uncertain; review before retrying'
-            : 'copy record or identity is uncertain; its location is not confirmed; review before retrying',
+            : 'copy record or identity is uncertain; review before retrying',
     COPY_ONCE_MISSING: 'recorded copy was not found or is not accessible; deletion cannot be confirmed and it will not be recreated',
     COPY_ONCE_TARGET_OUTSIDE_WINDOW: 'linked destination is outside the selected source range; it will not be changed',
     COPY_ONCE_SOURCE_OUTSIDE_WINDOW: 'linked source is outside the selected range; it will not be changed',
@@ -119,7 +120,7 @@ export interface SyncPreview {
   copyOnceLookbackDays?: number;
   copyOnceLookaheadDays?: number;
   trainingPeaksWarning?: string | null;
-  previewActions: Array<{action: string, date: string, name: string, trainerRoadId?: string | null, sourcePlatform?: string | null, sourceId?: string | null, intervalsId: string | null, trainingPeaksId?: string | null, previousDate?: string | null, targetDate?: string | null, previousNoteDate?: string | null}>;
+  previewActions: Array<{action: string, date: string, name: string, trainerRoadId?: string | null, sourcePlatform?: string | null, sourceId?: string | null, intervalsId: string | null, trainingPeaksId?: string | null, previousDate?: string | null, targetDate?: string | null, previousNoteDate?: string | null, recordsCopyOnceLink?: boolean}>;
 }
 
 @Component({
@@ -189,13 +190,13 @@ export interface SyncPreview {
         <p class="preview-note">{{data.trainingPeaksWarning}}</p>
       }
       @if (data.scheduling) {
-        <p>Creating this job does not sync now. Each run checks today in {{data.scheduleTimezone}}, including new workouts, until you delete the job. {{isTrainingPeaksToIntervalsCopyOnce ? 'If no external-ID match is found, a copy may be created again.' : 'Missing and uncertain copies are skipped.'}} Tracking codes and move notes are manual only.</p>
+        <p>Creating this job does not sync now. Each run checks today in {{data.scheduleTimezone}}, including new workouts, until you delete the job. Known missing and uncertain copies are skipped. Unrecorded copies may still be duplicated. Tracking codes and move notes are manual only.</p>
       }
       @if (data.feedScheduling) {
         <p>Creating this job schedules today's sync. Each run checks the calendar again, so later changes may differ from this preview.</p>
       }
       @if (data.trainerRoadSyncMode === 'COPY_ONCE') {
-        <p>{{copyOnceSearchDescription}} Copies outside this search window may be copied again.</p>
+        <p>{{copyOnceSearchDescription}} Unrecorded copies outside this search window may be copied again.</p>
       }
       @if (data.skipped) {
         <p class="preview-note"><strong>{{data.skipped}} {{data.skipped === 1 ? 'entry was' : 'entries were'}} skipped — review manually.</strong> See details below.</p>
@@ -206,7 +207,7 @@ export interface SyncPreview {
           @if (data.updated) { <span>{{data.updated}} {{data.updated === 1 ? 'workout' : 'workouts'}} to update</span> }
           @if (data.removed) { <span>{{data.removed}} {{data.removed === 1 ? 'workout' : 'workouts'}} to remove</span> }
           @if (data.adopted) { <span>{{data.adopted}} existing {{data.adopted === 1 ? 'match' : 'matches'}} to record</span> }
-          @if (data.trackedDates) { <span>{{data.trackedDates}} {{data.trackedDates === 1 ? 'date' : 'dates'}} to track locally</span> }
+          @if (data.trackedDates) { <span>{{data.trackedDates}} local history {{data.trackedDates === 1 ? 'change' : 'changes'}}</span> }
           @if (data.moveNotes) { <span>{{data.moveNotes}} {{data.moveNotes === 1 ? 'move note' : 'move notes'}} to add or update</span> }
         </div>
         @if (trackingCodeWillBeAttempted) {
@@ -214,6 +215,9 @@ export interface SyncPreview {
         }
         @if (data.trainerRoadSyncMode === 'COPY_ONCE' && (data.trackedDates ?? 0) > 0) {
           <p class="preview-note">Date tracking is saved only in this app's local history; it does not change either workout. Earlier moves cannot be detected.</p>
+        }
+        @if (hasLinksToRecord) {
+          <p class="preview-note">Recording a verified copy link saves the existing destination and its source date in this app's local history.</p>
         }
         @if (data.moveNotes) {
           <p class="preview-note">Move notes are added to the Intervals.icu calendar; they do not move the copy. The shown location may become outdated.</p>
@@ -231,7 +235,7 @@ export interface SyncPreview {
                     <span class="preview-action-label">Add · {{action.name}}</span>
                   </mat-checkbox>
                 } @else {
-                  <span class="preview-action-label">{{actionLabel(action.action, action.previousDate)}} · {{action.name}}{{isTrackingCodeAction(action) ? ' †' : ''}}</span>
+                  <span class="preview-action-label">{{actionLabel(action.action, action.previousDate, action.recordsCopyOnceLink)}} · {{action.name}}{{isTrackingCodeAction(action) ? ' †' : ''}}</span>
                 }
               </div>
               <p class="preview-action-detail">{{action.date}} · {{syncIdentity(action)}}</p>
@@ -254,7 +258,7 @@ export interface SyncPreview {
       @if (data.alreadySynced) {
         <p>{{data.trainerRoadSyncMode === 'ADD_MISSING' ? 'Existing matches (not checked for changes)' : isTrainingPeaksToIntervalsCopyOnce ? 'Already exists' : data.trainerRoadSyncMode === 'COPY_ONCE' ? 'Previously copied' : 'Unchanged matches'}}: {{data.alreadySynced}}</p>
         @if (isTrainingPeaksToIntervalsCopyOnce && dateChangedCount) {
-          <p>Date changed (included in Already exists): {{dateChangedCount}}</p>
+          <p>Dates differ (included in Already exists): {{dateChangedCount}}</p>
         }
         @if (data.matchedWorkouts?.length) {
           <ul class="preview-list">
@@ -437,12 +441,16 @@ export class SyncPreviewDialogComponent {
     return `${source} ID ${workout.sourceId ?? workout.trainerRoadId ?? ''}`;
   }
 
-  actionLabel(action: string, previousDate?: string | null): string {
+  get hasLinksToRecord(): boolean {
+    return this.data.previewActions.some(action => action.action === 'TRACK_COPY_ONCE_DATE' && action.recordsCopyOnceLink);
+  }
+
+  actionLabel(action: string, previousDate?: string | null, recordsCopyOnceLink?: boolean): string {
     if (action === 'ADD') return 'Add';
     if (action === 'UPDATE') return 'Update';
     if (action === 'REMOVE') return 'Remove';
     if (action === 'ADOPT') return 'Record existing copy';
-    if (action === 'TRACK_COPY_ONCE_DATE') return previousDate ? 'Update tracked date' : 'Start date tracking';
+    if (action === 'TRACK_COPY_ONCE_DATE') return recordsCopyOnceLink ? 'Record verified copy link' : previousDate ? 'Update tracked date' : 'Start date tracking';
     if (action === 'CREATE_MOVE_NOTE') return 'Add move note';
     if (action === 'UPDATE_MOVE_NOTE') return 'Update move note';
     return action;

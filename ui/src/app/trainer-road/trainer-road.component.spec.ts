@@ -44,4 +44,30 @@ describe('TrainerRoadComponent', () => {
     libraries.complete();
     fixture.destroy();
   });
+
+  it('explains that copying calendar workouts creates a new library without a preview', () => {
+    TestBed.configureTestingModule({
+      imports: [TrainerRoadComponent, NoopAnimationsModule],
+      providers: [
+        {provide: ConfigurationClient, useValue: {
+          platformInfo: () => of({isValid: true}),
+          getAllPlatformInfo: () => of({}),
+          getConfig: () => of({config: {}}),
+        }},
+        {provide: WorkoutClient, useValue: {getScheduleRequests: () => of([])}},
+        {provide: NotificationService, useValue: {}},
+        {provide: MatDialog, useValue: {}},
+      ],
+    });
+    const fixture = TestBed.createComponent(TrainerRoadComponent);
+    fixture.detectChanges();
+    const panel = Array.from(fixture.nativeElement.querySelectorAll('mat-expansion-panel') as NodeListOf<HTMLElement>)
+      .find(element => element.querySelector('mat-panel-title')?.textContent?.trim() === 'Copy planned workouts to library')!;
+    panel.querySelector<HTMLElement>('mat-expansion-panel-header')!.click();
+    fixture.detectChanges();
+    expect(panel.textContent).toContain('Each copy creates a new Intervals.icu plan or folder');
+    expect(panel.textContent).toContain('If copying fails, some changes may remain');
+    expect(panel.querySelector('button[type="submit"]')?.textContent).toContain('Copy to Intervals.icu');
+    fixture.destroy();
+  });
 });

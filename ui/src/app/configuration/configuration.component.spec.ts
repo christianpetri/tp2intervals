@@ -26,6 +26,8 @@ describe('ConfigurationComponent', () => {
     });
     const fixture = TestBed.createComponent(ConfigurationComponent);
     fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Testing clears cached TrainingPeaks account details');
+    expect(fixture.nativeElement.textContent).toContain('Sync still uses the saved cookie');
     fixture.componentInstance.testTrainingPeaksConnection();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Account tier: Basic. Timezone: Europe/Zurich.');
