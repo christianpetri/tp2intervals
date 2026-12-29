@@ -2,6 +2,9 @@ name: Test synthetic Docker signing
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -10,6 +13,12 @@ permissions:
 
 jobs:
   sign-and-verify:
+    if: >-
+      github.repository == 'christianpetri/tp2intervals' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == 'christianpetri/tp2intervals' &&
+       github.head_ref == 'test/docker-signing-smoke'))
     runs-on: ubuntu-latest
     steps:
       - name: Restrict test destination
