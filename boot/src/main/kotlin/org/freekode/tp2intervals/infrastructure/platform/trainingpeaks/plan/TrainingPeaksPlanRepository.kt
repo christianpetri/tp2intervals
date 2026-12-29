@@ -32,8 +32,8 @@ class TrainingPeaksPlanRepository(
             .sortedBy { it.name }
         val libraries = tpWorkoutLibraryRepository.getLibraries()
             .sortedBy { it.name }
-        return (plans + libraries)
-            .toList()
+        // The configured cache requires ArrayList, including for zero or one result.
+        return ArrayList(plans + libraries)
     }
 
     override fun deleteLibraryContainer(externalData: ExternalData) {

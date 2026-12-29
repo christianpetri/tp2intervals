@@ -1,6 +1,10 @@
 package org.freekode.tp2intervals.app.workout
 
 import config.BaseSpringITConfig
+import config.mock.ProviderHttpStubs
+import com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor
+import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
+import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import org.freekode.tp2intervals.app.plan.CreateLibraryContainerRequest
 import org.freekode.tp2intervals.app.plan.DeleteLibraryRequest
 import org.freekode.tp2intervals.app.plan.LibraryService
@@ -8,6 +12,7 @@ import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.TrainingType
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -23,6 +28,11 @@ class TrainerRoadWorkoutServiceIT : BaseSpringITConfig() {
     lateinit var workoutService: WorkoutService
 
     private val platform = Platform.TRAINER_ROAD
+
+    @BeforeEach
+    fun stubProviders() {
+        ProviderHttpStubs.intervalsFolders(wireMockServer)
+    }
 
     @Test
     fun `should copy workouts from library to library`() {
@@ -41,6 +51,8 @@ class TrainerRoadWorkoutServiceIT : BaseSpringITConfig() {
         val response = workoutService.copyWorkoutL2L(copyRequest)
         libraryService.deleteLibrary(DeleteLibraryRequest(libraryContainer.externalData, Platform.INTERVALS))
         assertEquals(response.copied, 1)
+        wireMockServer.verify(1, postRequestedFor(urlPathEqualTo(ProviderHttpStubs.bulkWorkoutsPath)))
+        wireMockServer.verify(1, deleteRequestedFor(urlPathEqualTo("${ProviderHttpStubs.foldersPath}/folder-1")))
     }
 
     @Test
