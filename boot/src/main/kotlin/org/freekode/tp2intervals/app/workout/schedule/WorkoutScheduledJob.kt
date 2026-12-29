@@ -1,6 +1,6 @@
 package org.freekode.tp2intervals.app.workout.schedule
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.ObjectMapper
 import org.freekode.tp2intervals.app.workout.WorkoutService
 import org.freekode.tp2intervals.infrastructure.schedule.ScheduleRequestEntity
 import org.freekode.tp2intervals.infrastructure.schedule.ScheduleRequestRepository

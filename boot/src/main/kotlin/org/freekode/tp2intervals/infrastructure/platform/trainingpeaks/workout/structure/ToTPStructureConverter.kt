@@ -1,7 +1,7 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.structure
 
 import com.fasterxml.jackson.annotation.JsonInclude
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.json.JsonMapper
 import org.freekode.tp2intervals.domain.workout.structure.MultiStep
 import org.freekode.tp2intervals.domain.workout.structure.SingleStep
 import org.freekode.tp2intervals.domain.workout.structure.StepLength
@@ -10,18 +10,19 @@ import org.freekode.tp2intervals.domain.workout.structure.StepTarget
 import org.freekode.tp2intervals.domain.workout.structure.WorkoutStructure
 
 class ToTPStructureConverter(
-    private val objectMapper: ObjectMapper,
+    private val objectMapper: JsonMapper,
     private val structure: WorkoutStructure,
 ) {
     companion object {
-        fun toStructureString(objectMapper: ObjectMapper, structure: WorkoutStructure) =
+        fun toStructureString(objectMapper: JsonMapper, structure: WorkoutStructure) =
             ToTPStructureConverter(objectMapper, structure).toTPStructureStr()
     }
 
     fun toTPStructureStr(): String {
         val structure = mapToWorkoutStructure(structure.steps)
-        return objectMapper.copy()
-            .setSerializationInclusion(JsonInclude.Include.NON_NULL)
+        return objectMapper.rebuild()
+            .changeDefaultPropertyInclusion { JsonInclude.Value.construct(JsonInclude.Include.NON_NULL, JsonInclude.Include.NON_NULL) }
+            .build()
             .writeValueAsString(structure)
     }
 

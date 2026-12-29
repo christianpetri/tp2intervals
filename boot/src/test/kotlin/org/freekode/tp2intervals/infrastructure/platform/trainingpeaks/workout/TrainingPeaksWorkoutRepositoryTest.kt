@@ -1,5 +1,6 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import config.TestUtils
 import config.mock.ObjectMapperFactory
 import config.mock.TrainingPeaksApiClientMock
@@ -7,6 +8,7 @@ import org.freekode.tp2intervals.domain.TrainingType
 import org.freekode.tp2intervals.domain.workout.structure.StepLength
 import org.freekode.tp2intervals.domain.workout.structure.MultiStep
 import org.freekode.tp2intervals.domain.workout.structure.SingleStep
+import org.freekode.tp2intervals.domain.workout.structure.StepTarget
 import org.freekode.tp2intervals.domain.workout.structure.WorkoutStructure
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.TrainingPeaksApiClient
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.configuration.TrainingPeaksConfigurationRepository
@@ -15,7 +17,10 @@ import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.plan.Trai
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.plan.TrainingPeaksPlanRepository
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.user.TrainingPeaksUser
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.user.TrainingPeaksUserRepository
+import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.structure.TPWorkoutStructureDTO
+import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.structure.ToTPStructureConverter
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
@@ -28,6 +33,26 @@ class TrainingPeaksWorkoutRepositoryTest {
     private val objectMapper = ObjectMapperFactory.objectMapper()
 
     private val trainingPeaksUserRepository = trainingPeaksUserRepository()
+
+    @Test
+    fun `structure conversion omits nulls without changing the configured mapper`() {
+        val mapper = objectMapper.rebuild()
+            .changeDefaultPropertyInclusion { JsonInclude.Value.construct(JsonInclude.Include.ALWAYS, JsonInclude.Include.ALWAYS) }
+            .build()
+        val emptyDto = TPWorkoutStructureDTO(emptyList(), null, null, null)
+        val original = mapper.writeValueAsString(emptyDto)
+        assertTrue(original.contains("\"visualizationDistanceUnit\":null"))
+        val workout = WorkoutStructure(
+            WorkoutStructure.TargetUnit.FTP_PERCENTAGE,
+            listOf(SingleStep(null, StepLength.seconds(60), StepTarget(50, 50), null, false))
+        )
+
+        val converted = ToTPStructureConverter.toStructureString(mapper, workout)
+
+        assertFalse(converted.contains("\"visualizationDistanceUnit\""))
+        assertFalse(converted.contains("\"name\":null"))
+        assertEquals(original, mapper.writeValueAsString(emptyDto))
+    }
 
     @Test
     fun `should parse swim workout with distance based steps`() {

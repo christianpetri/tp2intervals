@@ -90,7 +90,17 @@ class TrainerRoadWorkoutRepositoryTest {
         // then
         assertEquals(TrainingType.VIRTUAL_BIKE, workout.details.type)
         assertEquals(WorkoutStructure.TargetUnit.FTP_PERCENTAGE, workout.structure!!.target)
-        assertTrue(workout.structure!!.steps.isNotEmpty())
+        assertTrue(workout.structure.steps.isNotEmpty())
+    }
+
+    @Test
+    fun `both TrainerRoad TSS field spellings deserialize`() {
+        for (field in listOf("Tss", "TSS")) {
+            val json =
+                """{"Id":"1","WorkoutName":"Test","WorkoutDescription":"","IsOutside":false,"$field":42,"Duration":60}"""
+            val details = objectMapper.readValue(json, TrainerRoadWorkoutDetailsDTO::class.java)
+            assertEquals(42, details.tss)
+        }
     }
 
     @Test

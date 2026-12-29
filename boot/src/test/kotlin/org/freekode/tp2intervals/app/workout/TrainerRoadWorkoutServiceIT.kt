@@ -3,6 +3,8 @@ package org.freekode.tp2intervals.app.workout
 import config.BaseSpringITConfig
 import config.mock.ProviderHttpStubs
 import com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor
+import com.github.tomakehurst.wiremock.client.WireMock.equalTo
+import com.github.tomakehurst.wiremock.client.WireMock.matchingJsonPath
 import com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor
 import com.github.tomakehurst.wiremock.client.WireMock.urlPathEqualTo
 import org.freekode.tp2intervals.app.plan.CreateLibraryContainerRequest
@@ -51,6 +53,12 @@ class TrainerRoadWorkoutServiceIT : BaseSpringITConfig() {
         val response = workoutService.copyWorkoutL2L(copyRequest)
         libraryService.deleteLibrary(DeleteLibraryRequest(libraryContainer.externalData, Platform.INTERVALS))
         assertEquals(response.copied, 1)
+        wireMockServer.verify(
+            1,
+            postRequestedFor(urlPathEqualTo("/trainer-road/app/api/workouts"))
+                .withRequestBody(matchingJsonPath("$.searchText", equalTo("complex")))
+                .withRequestBody(matchingJsonPath("$.pageSize", equalTo("500")))
+        )
         wireMockServer.verify(1, postRequestedFor(urlPathEqualTo(ProviderHttpStubs.bulkWorkoutsPath)))
         wireMockServer.verify(1, deleteRequestedFor(urlPathEqualTo("${ProviderHttpStubs.foldersPath}/folder-1")))
     }

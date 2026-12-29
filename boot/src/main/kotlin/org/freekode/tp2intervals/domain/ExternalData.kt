@@ -27,7 +27,7 @@ data class ExternalData(
 
         val fields = split[1].trim().split("\n")
         var externalData = this
-        fields.map {
+        fields.forEach {
             val field = it.split("=")
             if (field[0] == "trainingPeaksId" && externalData.trainingPeaksId == null) {
                 externalData = externalData.withTrainingPeaks(field[1])

@@ -33,6 +33,6 @@ class DebugModeService(
     private fun setLogLevel(logLevel: LogLevel) {
         val system: LoggingSystem = LoggingSystem.get(this::class.java.getClassLoader())
         system.setLogLevel("org.freekode.tp2intervals", logLevel)
-        log.error("Log level set to $logLevel")
+        log.info("Log level set to {}", logLevel)
     }
 }

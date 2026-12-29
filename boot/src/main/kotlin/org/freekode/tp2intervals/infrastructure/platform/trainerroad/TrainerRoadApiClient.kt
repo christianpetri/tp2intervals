@@ -25,7 +25,7 @@ interface TrainerRoadApiClient {
         @PathVariable("endDate") endDate: String,
     ): List<TrainerRoadActivityDTO>
 
-    @GetMapping("/app/api/workouts")
+    @PostMapping("/app/api/workouts")
     fun findWorkouts(
         @RequestBody requestDTO: TRFindWorkoutsRequestDTO,
     ): TRFindWorkoutsResponseDTO

@@ -1,6 +1,6 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout
 
-import com.fasterxml.jackson.databind.ObjectMapper
+import tools.jackson.databind.json.JsonMapper
 import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.domain.librarycontainer.LibraryContainer
@@ -34,7 +34,7 @@ class TrainingPeaksWorkoutRepository(
     private val tpWorkoutLibraryRepository: TPWorkoutLibraryRepository,
     private val tpAttachmentService: TPAttachmentService,
     private val trainingPeaksConfigurationRepository: TrainingPeaksConfigurationRepository,
-    private val objectMapper: ObjectMapper,
+    private val objectMapper: JsonMapper,
 ) : WorkoutRepository {
     private val log = LoggerFactory.getLogger(this.javaClass)
 

@@ -82,6 +82,7 @@ class TrainingPeaksWorkoutServiceIT : BaseSpringITConfig() {
             1,
             postRequestedFor(urlPathEqualTo(tpWorkouts))
                 .withRequestBody(matchingJsonPath("$.title", equalTo("Synthetic ride 1")))
+                .withRequestBody(matchingJsonPath("$.workoutDay", equalTo("2024-03-11")))
         )
     }
 
