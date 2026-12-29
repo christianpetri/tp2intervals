@@ -38,5 +38,11 @@
     "karma-jasmine": "~5.1.0",
     "karma-jasmine-html-reporter": "~2.1.0",
     "typescript": "~5.2.2"
+  },
+  "overrides": {
+    "@angular-devkit/build-angular": {
+      "piscina": "^4.9.4",
+      "source-map-loader": "^5.0.0"
+    }
   }
 }

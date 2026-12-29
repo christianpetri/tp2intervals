@@ -1,0 +1,56 @@
+databaseChangeLog:
+  - changeSet:
+      id: copy-once-records
+      author: tp2intervals
+      changes:
+        - createTable:
+            tableName: copy_once_records
+            columns:
+              - column:
+                  name: source_platform
+                  type: varchar(32)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: source_account
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: source_id
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: target_platform
+                  type: varchar(32)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: target_account
+                  type: varchar(255)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: state
+                  type: varchar(16)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: target_id
+                  type: varchar(255)
+        - createIndex:
+            tableName: copy_once_records
+            indexName: uq_copy_once_records
+            unique: true
+            columns:
+              - column:
+                  name: source_platform
+              - column:
+                  name: source_account
+              - column:
+                  name: source_id
+              - column:
+                  name: target_platform
+              - column:
+                  name: target_account

@@ -1,0 +1,23 @@
+databaseChangeLog:
+  - changeSet:
+      id: copy-once-move-notes
+      author: tp2intervals
+      changes:
+        - addColumn:
+            tableName: copy_once_records
+            columns:
+              - column:
+                  name: source_date
+                  type: varchar(10)
+              - column:
+                  name: note_state
+                  type: varchar(16)
+              - column:
+                  name: note_id
+                  type: varchar(255)
+              - column:
+                  name: note_date
+                  type: varchar(10)
+              - column:
+                  name: note_description
+                  type: text

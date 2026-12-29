@@ -1,4 +1,10 @@
 app:
+  training-peaks:
+    api-url: http://127.0.0.1:9
+  intervals:
+    api-url: http://127.0.0.1:9
+  trainer-road:
+    api-url: http://127.0.0.1:9
   default-config:
     'intervals.api-key': my-api-key
     'intervals.athlete-id': i112233
@@ -19,6 +25,8 @@ spring:
     show-sql: true
   datasource:
     url: 'jdbc:sqlite::memory:'
+    hikari:
+      maximum-pool-size: 1
 
 logging:
   level:

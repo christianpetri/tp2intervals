@@ -1,0 +1,11 @@
+databaseChangeLog:
+  - changeSet:
+      id: scheduled-sync-last-attempt
+      author: tp2intervals
+      changes:
+        - addColumn:
+            tableName: schedule_requests
+            columns:
+              - column:
+                  name: last_attempt_at
+                  type: bigint

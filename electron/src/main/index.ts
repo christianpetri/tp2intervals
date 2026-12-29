@@ -11,6 +11,7 @@ if (require('electron-squirrel-startup')) {
   app.quit();
 }
 
+log.transports.file.maxSize = 8 * 1024 * 1024
 log.info("isDev", isDev)
 
 let splashWindow: BrowserWindow | null = null;

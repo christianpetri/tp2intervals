@@ -1,0 +1,76 @@
+.welcome {
+  padding: 24px 0 32px;
+  max-width: 680px;
+}
+
+h1 {
+  margin: 0 0 12px;
+  font-size: 2rem;
+  line-height: 1.2;
+}
+
+p {
+  color: #424a5a;
+  line-height: 1.55;
+}
+
+.welcome p {
+  margin: 0 0 8px;
+}
+
+.setup-link {
+  display: inline-block;
+  margin-top: 16px;
+  padding: 10px 16px;
+  border-radius: 4px;
+  background: #3f51b5;
+  color: #fff;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.setup-link:hover {
+  background: #303f9f;
+}
+
+.platforms h2 {
+  margin: 0 0 16px;
+  font-size: 1.25rem;
+}
+
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+
+.platform-card {
+  display: block;
+  padding: 20px;
+  border: 1px solid #dce0e8;
+  border-radius: 8px;
+  color: #283593;
+  text-decoration: none;
+}
+
+.platform-card:hover {
+  border-color: #3f51b5;
+  background: #f7f8ff;
+}
+
+.platform-card h3 {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-size: 1.1rem;
+}
+
+.platform-card p {
+  margin: 0;
+}
+
+a:focus-visible {
+  outline: 3px solid #283593;
+  outline-offset: 3px;
+}

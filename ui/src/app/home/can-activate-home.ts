@@ -10,7 +10,7 @@ export function canActivateHome(
 
   return configClient.getConfig().pipe(
     map(config => {
-      if (config.hasRequiredConfig()) {
+      if (config.hasConfiguredPlatform()) {
         return true
       }
       router.navigate(['/config']);

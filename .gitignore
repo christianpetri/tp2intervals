@@ -1,6 +1,13 @@
-tp2intervals.sqlite
+*.sqlite
+*.sqlite-*
 *.log*
+/.env
 node_modules
+.playwright-mcp/
+/tmp/
 
 .idea
 .vscode
+/.local/handoffs/
+/boot/src/main/resources/static/
+/electron/dist-validation*/

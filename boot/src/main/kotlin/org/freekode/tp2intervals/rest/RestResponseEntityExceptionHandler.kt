@@ -1,5 +1,6 @@
 package org.freekode.tp2intervals.rest
 
+import org.freekode.tp2intervals.app.workout.SyncPreviewConflictException
 import org.freekode.tp2intervals.infrastructure.PlatformException
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -20,4 +21,8 @@ class RestResponseEntityExceptionHandler : ResponseEntityExceptionHandler() {
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
             .body(ErrorResponseDTO(exception.platform.title, exception.message!!))
     }
+
+    @ExceptionHandler(SyncPreviewConflictException::class)
+    fun syncPreviewConflict(exception: SyncPreviewConflictException): ResponseEntity<ErrorResponseDTO> =
+        ResponseEntity.status(HttpStatus.CONFLICT).body(ErrorResponseDTO(exception.platform.title, exception.message!!))
 }

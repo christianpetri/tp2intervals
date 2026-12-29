@@ -21,6 +21,13 @@ export class NotificationService {
     });
   }
 
+  warning(data: string) {
+    this.toastr.warning(data, undefined, {
+      closeButton: true,
+      timeOut: NotificationService.duration
+    });
+  }
+
   error(data) {
     this.toastr.error(data, undefined, {
       enableHtml: true,

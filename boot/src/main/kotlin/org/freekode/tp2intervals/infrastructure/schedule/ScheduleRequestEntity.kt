@@ -16,6 +16,12 @@ data class ScheduleRequestEntity(
 
     @Column
     var requestJson: String?,
+
+    @Column
+    var lastResultJson: String? = null,
+
+    @Column
+    var lastAttemptAt: Long? = null,
 ) {
     constructor() : this(null, null)
     constructor(requestJson: String) : this(null, requestJson)

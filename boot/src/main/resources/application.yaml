@@ -14,9 +14,19 @@ spring:
       client:
         config:
           default:
-            loggerLevel: full
+            loggerLevel: none
+          IntervalsApiClient:
+            loggerLevel: basic
+          TrainingPeaksReconciliationApiClient:
+            loggerLevel: basic
+          TrainerRoadApiClient:
+            loggerLevel: basic
   jackson:
     default-property-inclusion: non_null
+    time-zone: UTC
+    datatype:
+      datetime:
+        adjust-dates-to-context-time-zone: false
     serialization:
       fail-on-empty-beans: false
   datasource:
@@ -31,7 +41,10 @@ spring:
 
 server:
   error:
-    include-message: always
+    include-message: never
+
+springdoc:
+  paths-to-match: /api/workout/**, /api/activities/**, /api/library-container, /api/library-container/**
 
 management:
   info:
@@ -41,8 +54,6 @@ management:
     web:
       exposure:
         include: 'health,info,loggers'
-      cors:
-        allowed-origins: '*'
   endpoint:
     loggers:
       enabled: true

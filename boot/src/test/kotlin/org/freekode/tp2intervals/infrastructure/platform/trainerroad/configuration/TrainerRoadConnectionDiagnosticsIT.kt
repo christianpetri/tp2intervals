@@ -1,0 +1,152 @@
+package org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration
+
+import com.github.tomakehurst.wiremock.client.WireMock.aResponse
+import com.github.tomakehurst.wiremock.client.WireMock.get
+import com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo
+import config.BaseSpringITConfig
+import config.captureLogs
+import org.freekode.tp2intervals.infrastructure.PlatformException
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+
+class TrainerRoadConnectionDiagnosticsIT : BaseSpringITConfig() {
+    @Autowired
+    lateinit var repository: TrainerRoadConfigurationRepository
+
+    @Autowired
+    lateinit var client: TrainerRoadValidationApiClient
+
+    @Test
+    fun `logs success status and selected headers without credentials or body`() {
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                aResponse()
+                    .withStatus(200)
+                    .withHeader("Content-Type", "application/json")
+                    .withHeader("Cf-Mitigated", "challenge")
+                    .withHeader("CF-RAY", "123abc-ZRH")
+                    .withHeader("Set-Cookie", "response-secret")
+                    .withBody("""{"MemberId":42,"Username":"private-user"}"""),
+            ),
+        )
+
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                assertEquals(TrainerRoadConnectionTestResponse(42, "private-user"), repository.testConnection("request-secret"))
+            }
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("status=200 cf-mitigated=challenge cf-ray=123abc-ZRH"))
+        assertFalse(logs.single().contains("secret"))
+        assertFalse(logs.single().contains("private-user"))
+    }
+
+    @Test
+    fun `logs denied response and missing header without response content`() {
+        wireMockServer.stubFor(
+            get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(
+                aResponse()
+                    .withStatus(403)
+                    .withHeader("CF-Ray", "abc-ZRH")
+                    .withHeader("Set-Cookie", "response-secret")
+                    .withBody("private-body"),
+            ),
+        )
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                val error = assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+                assertEquals("Access denied", error.message)
+            }
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("status=403 cf-mitigated=<missing> cf-ray=abc-ZRH"))
+        assertFalse(logs.single().contains("secret"))
+        assertFalse(logs.single().contains("private-body"))
+    }
+
+    @Test
+    fun `logs dismissed 404 and does not log ordinary validation calls`() {
+        wireMockServer.stubFor(get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(aResponse().withStatus(404)))
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                assertEquals(null, client.getMember("request-secret"))
+                assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+            }
+        assertEquals(1, logs.size)
+        assertTrue(logs.single().contains("status=404 cf-mitigated=<missing> cf-ray=<missing>"))
+    }
+
+    @Test
+    fun `preserves unauthorized and server error messages`() {
+        for ((status, message) in listOf(401 to "Access denied", 500 to "HTTP request failed with status 500")) {
+            wireMockServer.stubFor(get(urlEqualTo("/trainer-road/app/api/member-info")).willReturn(aResponse().withStatus(status)))
+            val logs =
+                captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                    val error = assertThrows(PlatformException::class.java) { repository.testConnection("request-secret") }
+                    assertEquals(message, error.message)
+                }
+            assertTrue(logs.single().contains("status=$status cf-mitigated=<missing> cf-ray=<missing>"))
+        }
+    }
+
+    @Test
+    fun `rejects unsafe header values in logs`() {
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                TrainerRoadConnectionDiagnostics.logResponse(
+                    403,
+                    mapOf("CF-MITIGATED" to listOf("private value"), "Cf-Ray" to listOf("x".repeat(129))),
+                )
+            }
+        assertTrue(logs.single().contains("cf-mitigated=<invalid> cf-ray=<invalid>"))
+        assertFalse(logs.single().contains("private"))
+    }
+
+    @Test
+    fun `logs only selected safe response metadata`() {
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                TrainerRoadConnectionDiagnostics.logResponse(
+                    403,
+                    mapOf(
+                        "SERVER" to listOf("Cloudflare"),
+                        "Content-Type" to listOf("text/html; charset=secret"),
+                        "CONTENT-LENGTH" to listOf("123"),
+                        "Cf-Cache-Status" to listOf("dynamic"),
+                        "Retry-After" to listOf("secret"),
+                        "Set-Cookie" to listOf("secret"),
+                    ),
+                )
+            }
+        assertTrue(
+            logs.single().contains(
+                "server=cloudflare content-type=text/html content-length=123 cf-cache-status=DYNAMIC retry-after=<present>",
+            ),
+        )
+        assertFalse(logs.single().contains("secret"))
+    }
+
+    @Test
+    fun `redacts unexpected metadata and distinguishes missing headers`() {
+        val logs =
+            captureLogs(TrainerRoadConnectionDiagnostics::class.java) {
+                TrainerRoadConnectionDiagnostics.logResponse(
+                    403,
+                    mapOf(
+                        "server" to listOf("private-server"),
+                        "content-type" to listOf("private content"),
+                        "content-length" to listOf("private-length"),
+                        "cf-cache-status" to listOf("private-cache"),
+                    ),
+                )
+            }
+        assertTrue(
+            logs.single().contains(
+                "server=<other> content-type=<invalid> content-length=<invalid> cf-cache-status=<other> retry-after=<missing>",
+            ),
+        )
+        assertFalse(logs.single().contains("private"))
+    }
+}

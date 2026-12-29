@@ -1,10 +1,11 @@
 package org.freekode.tp2intervals.infrastructure.platform.trainerroad
 
+import feign.Logger
 import feign.RequestInterceptor
 import org.freekode.tp2intervals.domain.Platform
 import org.freekode.tp2intervals.infrastructure.PlatformException
+import org.freekode.tp2intervals.infrastructure.platform.WorkoutBodyFeignLogger
 import org.freekode.tp2intervals.infrastructure.platform.trainerroad.configuration.TrainerRoadConfigurationRepository
-import org.freekode.tp2intervals.infrastructure.platform.trainerroad.cookie.TRCookieRepository
 import org.springframework.context.annotation.Bean
 import org.springframework.http.HttpHeaders
 
@@ -12,6 +13,9 @@ class TrainerRoadApiClientConfig(
     private val trainerRoadConfigurationRepository: TrainerRoadConfigurationRepository
 
 ) {
+    @Bean
+    fun workoutBodyFeignLogger(): Logger = WorkoutBodyFeignLogger()
+
     @Bean
     fun requestInterceptor(): RequestInterceptor {
         return RequestInterceptor { template ->

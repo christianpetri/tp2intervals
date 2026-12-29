@@ -1,7 +1,11 @@
 <form [formGroup]="formGroup" novalidate (ngSubmit)="copyPlanSubmit()">
+  <p>No preview is shown. Each copy creates a new Intervals.icu plan or folder. If copying fails, some changes may remain.</p>
+  <p *ngIf="formGroup.value.plan?.isPlan">For athlete accounts, a plan may be temporarily applied to your TrainingPeaks calendar and then removed. If removal fails, it may remain. Existing calendar workouts in that period may also be copied; check both calendars afterward.</p>
+  <p *ngIf="formGroup.value.plan && !formGroup.value.plan.isPlan">Some folder workouts may be skipped if conversion fails. Check the destination against the source after copying.</p>
+  <p>If no items can be read from the selected plan or folder, copying fails.</p>
   <div class="row">
     <mat-form-field class="form-field">
-      <mat-label>TrainingPeaks plan</mat-label>
+      <mat-label>TrainingPeaks plan or folder</mat-label>
       <mat-select formControlName="plan" panelWidth="null">
         @for (item of plans; track item) {
           <mat-option [value]="item.value">
@@ -54,7 +58,7 @@
       type="submit"
       [disabled]="formGroup.invalid || formGroup.disabled || submitInProgress"
     >
-      Confirm
+      Copy to Intervals.icu
     </button>
     <button
       mat-raised-button

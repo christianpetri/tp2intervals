@@ -3,6 +3,13 @@ import { HttpClient } from "@angular/common/http";
 import { map, Observable } from 'rxjs';
 import { ConfigData } from "../config-data";
 
+export interface TrainingPeaksConnectionTestResponse {
+  tokenValid: boolean;
+  username: string | null;
+  isAthlete: boolean | null;
+  isPremium: boolean | null;
+  timeZone: string | null;
+}
 
 @Injectable({
   providedIn: 'root'
@@ -36,6 +43,28 @@ export class ConfigurationClient {
   platformInfo(platform): Observable<any> {
     return this.httpClient.get(`/api/configuration/${platform}`).pipe(
       map(response => (<any>response).infoMap)
+    )
+  }
+
+  testIntervalsConnection(apiKey: string, athleteId: string): Observable<{ name: string | null, timezone?: string }> {
+    return this.httpClient.post<{ name: string | null, timezone?: string }>(`/api/configuration/intervals/test`, {apiKey, athleteId})
+  }
+
+  testTrainerRoadConnection(authCookie: string): Observable<{ memberId: number, username: string }> {
+    return this.httpClient.post<{ memberId: number, username: string }>(
+      `/api/configuration/trainer-road/test`,
+      {authCookie},
+    )
+  }
+
+  testTrainerRoadCalendarConnection(calendarFeed: string): Observable<void> {
+    return this.httpClient.post<void>(`/api/configuration/trainer-road/calendar/test`, {calendarFeed})
+  }
+
+  testTrainingPeaksConnection(authCookie: string): Observable<TrainingPeaksConnectionTestResponse> {
+    return this.httpClient.post<TrainingPeaksConnectionTestResponse>(
+      `/api/configuration/training-peaks/test`,
+      {authCookie},
     )
   }
 }

@@ -2,6 +2,7 @@ import {ActuatorProcess} from './actuator-process';
 import path from 'path';
 import {app} from 'electron';
 import {ChildProcessWithoutNullStreams, spawn} from 'child_process';
+import {createInterface} from 'readline';
 import log from 'electron-log';
 import {isWindows} from "../../environment";
 
@@ -51,12 +52,12 @@ export class PackagedBootProcess extends ActuatorProcess {
       return;
     }
 
-    this.childProcess.stdout.on('data', (data) => {
-      log.info(`boot: ${data}`);
+    createInterface({input: this.childProcess.stdout}).on('line', (line) => {
+      log.info(`boot: ${line}`);
     });
 
-    this.childProcess.stderr.on('data', (data) => {
-      log.error(`boot: ${data}`);
+    createInterface({input: this.childProcess.stderr}).on('line', (line) => {
+      log.error(`boot: ${line}`);
     });
 
     process.on('exit', () => {

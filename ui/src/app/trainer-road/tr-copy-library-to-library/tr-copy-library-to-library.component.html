@@ -1,17 +1,25 @@
 <form [formGroup]="formGroup" novalidate (ngSubmit)="copyWorkoutSubmit()">
+  <p>No preview is shown. Copying adds the selected workout to the Intervals.icu library; repeating it may create another copy.</p>
 
   <div class="row">
     <mat-form-field id="tr-workout-name" class="form-field">
       <mat-label>TrainerRoad workout name</mat-label>
       <input type="text" matInput formControlName="trWorkoutDetails" [matAutocomplete]="workoutAutocomplete">
+      <mat-hint>Enter at least 3 characters, then select a workout.</mat-hint>
       <mat-autocomplete #workoutAutocomplete="matAutocomplete" [displayWith]="getWorkoutDetailsName">
         @for (option of workouts | async; track option) {
           <mat-option [value]="option">{{ getWorkoutDetailsName(option) }}</mat-option>
         }
-        <mat-option disabled *ngIf="(workouts | async)?.length === 0 && !searchInProgress">
+        <mat-option disabled *ngIf="searchFailed">
+          Search failed. Change the search to try again.
+        </mat-option>
+        <mat-option disabled *ngIf="(workouts | async)?.length === 0 && !searchInProgress && !searchFailed && canSearch">
           Not found
         </mat-option>
       </mat-autocomplete>
+      <mat-error *ngIf="formGroup.controls['trWorkoutDetails'].errors?.['workoutNotSelected']">
+        Select a workout from the search results.
+      </mat-error>
       <mat-progress-bar *ngIf="searchInProgress" mode="query"></mat-progress-bar>
     </mat-form-field>
   </div>
@@ -37,7 +45,7 @@
       type="submit"
       [disabled]="formGroup.invalid || formGroup.disabled || submitInProgress"
     >
-      Confirm
+      Copy to Intervals.icu
     </button>
     <button
       mat-raised-button

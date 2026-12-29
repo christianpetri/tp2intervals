@@ -4,12 +4,14 @@ import org.freekode.tp2intervals.domain.ExternalData
 import org.freekode.tp2intervals.domain.workout.Attachment
 import org.freekode.tp2intervals.domain.workout.Workout
 import org.freekode.tp2intervals.domain.workout.WorkoutDetails
+import org.freekode.tp2intervals.domain.workout.structure.WorkoutStructure
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.library.TPWorkoutLibraryItemDTO
 import org.freekode.tp2intervals.infrastructure.platform.trainingpeaks.workout.structure.FromTPStructureConverter
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Component
 import java.time.Duration
 import java.time.LocalDate
+import kotlin.math.roundToLong
 
 @Component
 class TPToWorkoutConverter {
@@ -43,7 +45,7 @@ class TPToWorkoutConverter {
                 tpWorkout.getWorkoutType()!!,
                 if (tpWorkout.title.isNullOrBlank()) "Workout" else tpWorkout.title,
                 description,
-                tpWorkout.totalTimePlanned?.let { Duration.ofMinutes((it * 60).toLong()) },
+                tpWorkout.totalTimePlanned?.let { Duration.ofSeconds((it * 3600).roundToLong()) },
                 tpWorkout.tssPlanned,
                 getWorkoutExternalData(tpWorkout),
                 attachments
@@ -53,16 +55,15 @@ class TPToWorkoutConverter {
         )
     }
 
-    private fun toWorkoutStructure(tpWorkout: TPBaseWorkoutResponseDTO) =
-        try {
-            if (tpWorkout.structure == null || tpWorkout.structure.structure.isEmpty()) {
-                throw IllegalArgumentException("There is no structure")
-            }
-            FromTPStructureConverter.toWorkoutStructure(tpWorkout.structure)
+    private fun toWorkoutStructure(tpWorkout: TPBaseWorkoutResponseDTO): WorkoutStructure? {
+        val structure = tpWorkout.structure?.takeIf { it.structure.isNotEmpty() } ?: return null
+        return try {
+            FromTPStructureConverter.toWorkoutStructure(structure)
         } catch (e: IllegalArgumentException) {
-            log.warn("Error during TP Workout conversion, skipping, id: ${tpWorkout.id}, name: ${tpWorkout.title}, error - ${e.message}'")
+            log.warn("Could not convert TrainingPeaks workout structure")
             null
         }
+    }
 
     private fun getWorkoutExternalData(tpWorkout: TPBaseWorkoutResponseDTO): ExternalData {
         return ExternalData.empty().withTrainingPeaks(tpWorkout.id).fromSimpleString(tpWorkout.description ?: "")

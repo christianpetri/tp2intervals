@@ -1,5 +1,3 @@
-const requiredConfigKeys = ['intervals.api-key', 'intervals.athlete-id']
-
 export class ConfigData {
   config: { [id: string]: string | boolean | null; }
 
@@ -19,7 +17,12 @@ export class ConfigData {
     })
   }
 
-  hasRequiredConfig(): boolean {
-    return Object.keys(this.config).filter(key => requiredConfigKeys.indexOf(key) > -1).length == 2
+  hasConfiguredPlatform(): boolean {
+    const hasValue = (key: string) => {
+      const value = this.config[key]
+      return typeof value === 'string' && value.trim().length > 0
+    }
+    return (hasValue('intervals.api-key') && hasValue('intervals.athlete-id')) ||
+      hasValue('trainer-road.auth-cookie') || hasValue('training-peaks.auth-cookie')
   }
 }

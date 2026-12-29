@@ -3,3 +3,151 @@
   padding-bottom: 10px;
   padding-left: 10px;
 }
+
+.sync-options {
+  margin-bottom: 12px;
+}
+
+.sync-help {
+  margin-bottom: 12px;
+}
+
+.sync-help summary {
+  cursor: pointer;
+  margin-bottom: 8px;
+}
+
+.sync-path-table-container {
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+
+.sync-path-table {
+  border-collapse: collapse;
+  font-size: 0.9em;
+  text-align: left;
+}
+
+.sync-path-table caption {
+  text-align: left;
+  font-weight: 600;
+}
+
+.sync-path-table th,
+.sync-path-table td {
+  border: 1px solid #ccc;
+  padding: 8px;
+  vertical-align: top;
+}
+
+.sync-mode-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sync-mode-option {
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.sync-mode-selected {
+  border-color: #c2185b;
+  background-color: #fdf4f7;
+}
+
+.sync-mode-confirmation {
+  margin: 12px 0 0 40px;
+}
+
+.sync-mode-confirmation .sync-warning {
+  margin: 4px 0 0;
+}
+
+.sync-mode-title,
+.sync-mode-description {
+  display: block;
+}
+
+.sync-mode-description {
+  color: #555;
+  font-size: 0.9em;
+  line-height: 1.4;
+}
+
+.sync-hint {
+  color: #555;
+  font-size: 0.9em;
+  margin: 0 0 12px;
+}
+
+.sync-warning {
+  color: #a33;
+}
+
+.sync-action-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.scheduled-jobs {
+  margin-bottom: 10px;
+}
+
+.scheduled-job-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.scheduled-job {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0;
+}
+
+.scheduled-job-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.copy-once-settings {
+  margin-bottom: 16px;
+}
+
+.copy-once-settings-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.copy-once-settings-fields .form-field {
+  width: 100%;
+}
+
+.copy-once-settings-help {
+  color: #555;
+  line-height: 1.4;
+  margin: 4px 0 8px;
+}
+
+.copy-once-settings-unsaved,
+.copy-once-settings-error,
+.copy-once-settings-scheduled-note {
+  margin: 8px 0;
+}
+
+.copy-once-settings-unsaved,
+.copy-once-settings-error {
+  color: #b3261e;
+}
+
+@media (max-width: 600px) {
+  .copy-once-settings-fields {
+    grid-template-columns: 1fr;
+  }
+}

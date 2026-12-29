@@ -19,12 +19,17 @@ class TrainerRoadConfigurationRepository(
     private val appConfigurationRepository: AppConfigurationRepository,
     private val trainerRoadValidationApiClient: TrainerRoadValidationApiClient,
     private val cacheManager: CacheManager,
-) : PlatformConfigurationRepository, PlatformInfoRepository {
+) : PlatformConfigurationRepository,
+    PlatformInfoRepository {
     override fun platform() = Platform.TRAINER_ROAD
 
     @CatchFeignException(platform = Platform.TRAINER_ROAD)
     override fun updateConfig(request: UpdateConfigurationRequest) {
         cacheManager.getCache("platformInfoCache")!!.evict(platform().key)
+        cacheManager.getCache("trUsernameCache")?.clear()
+        cacheManager.getCache("trMemberIdCache")?.clear()
+        cacheManager.getCache("trCookieCache")?.clear()
+        cacheManager.getCache("trWorkoutCache")?.clear()
         val updatedConfig = request.getByPrefix(platform().key)
         if (updatedConfig.isEmpty()) {
             return
@@ -32,21 +37,53 @@ class TrainerRoadConfigurationRepository(
         val currentConfig =
             appConfigurationRepository.getConfigurationByPrefix(platform().key)
         val newConfig = currentConfig.configMap + updatedConfig
-        validateConfiguration(newConfig, true)
+        val calendarKey = "trainer-road.calendar-feed"
+        val calendarChanged =
+            calendarKey in updatedConfig &&
+                updatedConfig[calendarKey].orEmpty() != currentConfig.configMap[calendarKey].orEmpty()
+        val otherSettingsUnchanged =
+            updatedConfig.filterKeys { it != calendarKey }.all { (key, value) ->
+                value.orEmpty() == currentConfig.configMap[key].orEmpty()
+            }
+        if (!calendarChanged || !otherSettingsUnchanged) {
+            validateConfiguration(newConfig, true)
+        }
         appConfigurationRepository.updateConfig(UpdateConfigurationRequest(newConfig))
     }
 
     @Cacheable(key = "'trainer-road'")
     override fun platformInfo(): PlatformInfo {
-        val infoMap = mapOf(
-            "isValid" to isValid(),
-        )
+        val infoMap =
+            mapOf(
+                "isValid" to isValid(),
+            )
         return PlatformInfo(infoMap)
     }
 
     fun getConfiguration(): TrainerRoadConfiguration {
         val config = appConfigurationRepository.getConfigurationByPrefix(platform().key)
         return TrainerRoadConfiguration(config)
+    }
+
+    @CatchFeignException(platform = Platform.TRAINER_ROAD)
+    fun testConnection(authCookie: String): TrainerRoadConnectionTestResponse {
+        if (authCookie.isBlank()) {
+            throw PlatformException(Platform.TRAINER_ROAD, "Access to the platform is not configured")
+        }
+        val response = trainerRoadValidationApiClient.getMemberForConnectionTest(authCookie)
+        TrainerRoadConnectionDiagnostics.logResponse(
+            response.statusCode.value(),
+            response.headers.headerSet().associate { it.key to it.value },
+        )
+        val member =
+            response.body ?: throw PlatformException(Platform.TRAINER_ROAD, "Access Denied")
+        if (member.MemberId == -1L) {
+            throw PlatformException(Platform.TRAINER_ROAD, "Access Denied")
+        }
+        val username =
+            member.Username?.takeIf { it.isNotBlank() }
+                ?: throw PlatformException(Platform.TRAINER_ROAD, "TrainerRoad did not return a username")
+        return TrainerRoadConnectionTestResponse(member.MemberId, username)
     }
 
     private fun isValid(): Boolean {
@@ -60,7 +97,10 @@ class TrainerRoadConfigurationRepository(
         }
     }
 
-    private fun validateConfiguration(newConfig: Map<String, String?>, ignoreEmpty: Boolean) {
+    private fun validateConfiguration(
+        newConfig: Map<String, String?>,
+        ignoreEmpty: Boolean,
+    ) {
         val config = TrainerRoadConfiguration(newConfig)
         if (!config.canValidate() && ignoreEmpty) {
             return

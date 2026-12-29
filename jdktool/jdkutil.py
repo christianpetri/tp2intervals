@@ -6,6 +6,8 @@ import pathlib
 import hashlib
 import argparse
 import shutil
+import os
+import zipfile
 from subprocess import check_output, CalledProcessError, STDOUT
 
 class Jdk:
@@ -53,17 +55,23 @@ class Jdk:
     def unzip(self):
         print("Unzipping {}".format(self.zip_filename))
         pathlib.Path(self.unzip_path).mkdir(parents=True, exist_ok=True)
-        try:
-            check_output(['unzip', '-q', self.zip_full_path, '-d', self.unzip_path], stderr=STDOUT)
-        except CalledProcessError as err:
-            print(err.output)
-            raise err
+        if os.name == "nt":
+            with zipfile.ZipFile(self.zip_full_path) as archive:
+                archive.extractall(self.unzip_path)
+        else:
+            try:
+                check_output(['unzip', '-q', self.zip_full_path, '-d', self.unzip_path], stderr=STDOUT)
+            except CalledProcessError as err:
+                print(err.output)
+                raise err
         for item in pathlib.Path(self.unzip_path).iterdir():
             if item.is_dir():
                 shutil.move(path.join(self.unzip_path, item.name), path.join(self.unzip_path, "jdk"))
         print("Unzipped {} to {}".format(self.zip_filename, self.unzip_path))
 
     def fix_permissions(self):
+        if os.name == "nt":
+            return
         print("Fixing permissions for {}".format(self.unzip_path))
         check_output(['chmod', '-R', 'a+rw', self.unzip_path], stderr=STDOUT)
         print("Fixed permissions for {}".format(self.unzip_path))

@@ -6,6 +6,7 @@ import org.freekode.tp2intervals.domain.workout.WorkoutDetails
 import org.freekode.tp2intervals.domain.workout.structure.MultiStep
 import org.freekode.tp2intervals.domain.workout.structure.SingleStep
 import org.freekode.tp2intervals.domain.workout.structure.StepLength
+import org.freekode.tp2intervals.domain.workout.structure.StepTarget
 import org.freekode.tp2intervals.domain.workout.structure.WorkoutStep
 import org.freekode.tp2intervals.domain.workout.structure.WorkoutStructure
 
@@ -13,6 +14,9 @@ class FromIntervalsWorkoutConverter(
     private val eventDTO: IntervalsEventDTO
 ) {
     private val workoutDoc: IntervalsWorkoutDocDTO? by lazy { eventDTO.workout_doc }
+    private val externalData: ExternalData by lazy {
+        intervalsExternalIdentity(eventDTO.id, eventDTO.description, eventDTO.external_id).first
+    }
 
     fun toWorkout(): Workout {
         val workoutsStructure = toWorkoutStructure()
@@ -24,10 +28,14 @@ class FromIntervalsWorkoutConverter(
                 eventDTO.description,
                 eventDTO.mapDuration(),
                 eventDTO.icu_training_load,
-                ExternalData.empty().withIntervals(eventDTO.id.toString()).fromSimpleString(eventDTO.description ?: "")
+                externalData
             ),
             eventDTO.start_date_local.toLocalDate(),
             workoutsStructure,
+            eventDTO.start_date_local.toLocalTime(),
+            protectedFromTrainerRoadSync = eventDTO.paired_activity_id != null ||
+                intervalsExternalIdentity(eventDTO.id, eventDTO.description, eventDTO.external_id).second,
+            intervalsExternalId = eventDTO.external_id,
         )
     }
 
@@ -72,7 +80,10 @@ class FromIntervalsWorkoutConverter(
             workoutDoc!!.lthr?.toDouble(),
             workoutDoc!!.threshold_pace?.toDouble()
         )
-        val mainTarget = targetMapper.toMainTarget(stepDTO)
+        val exactTrainerRoadPower = stepDTO.power?.takeIf {
+            externalData.hasClearTrainerRoadId(eventDTO.description) && it.units == "%ftp"
+        }?.value
+        val mainTarget = exactTrainerRoadPower?.let { StepTarget(it, it) } ?: targetMapper.toMainTarget(stepDTO)
         val cadenceTarget = stepDTO.cadence?.let { targetMapper.toCadenceTarget(it) }
 
         return SingleStep(
