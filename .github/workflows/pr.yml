@@ -1,39 +1,22 @@
-name: Build PR
+name: Test provider isolation
 
 on:
-  pull_request:
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions:
+  contents: read
 
 jobs:
-  jar:
-    uses: ./.github/workflows/workflow-jar.yml
-    secrets: inherit
-    with:
-      jar-name: tp2intervals
-      jar-artifact-name: tp2intervals-jar
-
-  docker-image:
-    needs:
-      - jar
-    uses: ./.github/workflows/workflow-docker-image-new.yml
-    with:
-      jar-name: tp2intervals
-      jar-artifact-name: tp2intervals-jar
-
-  electron:
-    needs:
-      - jar
-    strategy:
-      matrix:
-        environment:
-          - os: ubuntu-latest
-
-    uses: ./.github/workflows/workflow-electron.yml
-    with:
-      jar-name: tp2intervals
-      jar-artifact-name: tp2intervals-jar
-      os: ${{ matrix.environment.os }}
+  test:
+    if: github.repository == 'christianpetri/tp2intervals'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: 21
+          distribution: corretto
+          cache: gradle
+      - name: Run backend tests
+        working-directory: boot
+        run: ./gradlew test
