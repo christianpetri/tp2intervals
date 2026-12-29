@@ -1,0 +1,73 @@
+name: Test synthetic Docker signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  sign-and-verify:
+    if: >-
+      github.repository == 'christianpetri/tp2intervals' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == 'christianpetri/tp2intervals' &&
+       github.head_ref == 'test/docker-signing-smoke'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restrict test destination
+        run: |
+          if [[ "$GITHUB_REPOSITORY" != "christianpetri/tp2intervals" ]]; then
+            echo "This test is restricted to christianpetri/tp2intervals." >&2
+            exit 1
+          fi
+
+      - name: Prepare synthetic image
+        run: |
+          mkdir -p "$RUNNER_TEMP/synthetic-image"
+          printf 'Synthetic Docker signing test\n' > "$RUNNER_TEMP/synthetic-image/test.txt"
+          printf 'FROM scratch\nCOPY test.txt /test.txt\n' > "$RUNNER_TEMP/synthetic-image/Dockerfile"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish uniquely tagged synthetic image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: ${{ runner.temp }}/synthetic-image
+          push: true
+          tags: ghcr.io/christianpetri/tp2intervals-test:synthetic-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.7'
+
+      - name: Sign and verify digest
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "Invalid image digest: $DIGEST" >&2
+            exit 1
+          fi
+          image="ghcr.io/christianpetri/tp2intervals-test@${DIGEST}"
+          identity="https://github.com/${GITHUB_WORKFLOW_REF}"
+          cosign sign --yes "$image"
+          cosign verify --certificate-identity "$identity" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" "$image" > /dev/null
+          {
+            echo "## Synthetic Docker signing test"
+            echo "- Image: \`$image\`"
+            echo "- Signer: \`$identity\`"
+            echo "- This does not test the application image or release pipeline."
+          } >> "$GITHUB_STEP_SUMMARY"
